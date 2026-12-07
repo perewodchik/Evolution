@@ -22,6 +22,8 @@ export class World {
   detritusEnergy: Int32Array;
   meat: Int32Array;
   meatEnergy: Int32Array;
+  parasites: Uint16Array;
+  parasiteKey: Uint32Array;
   /** light drift offset */
   ox = 0;
   oy = 0;
@@ -37,6 +39,8 @@ export class World {
     this.detritusEnergy = new Int32Array(this.N);
     this.meat = new Int32Array(this.N);
     this.meatEnergy = new Int32Array(this.N);
+    this.parasites = new Uint16Array(this.N);
+    this.parasiteKey = new Uint32Array(this.N);
   }
 
   idx(x: number, y: number): number {
@@ -53,6 +57,7 @@ export class World {
     const soilNoise = valueNoise(this.W, this.H, cfg.lightScale * 0.7, 3, rng);
     const terrNoise = valueNoise(this.W, this.H, cfg.lightScale * 1.3, 2, rng);
     let soilSum = 0;
+    if (cfg.flat) { lightNoise.fill(1); soilNoise.fill(0.5); terrNoise.fill(1); }
     for (let i = 0; i < this.N; i++) {
       const l = cfg.lightMin + (cfg.lightMax - cfg.lightMin) * lightNoise[i];
       this.lightBase[i] = Math.round(Math.min(1, Math.max(0, l)) * 65535);

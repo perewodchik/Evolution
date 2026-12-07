@@ -45,6 +45,21 @@ export interface Balance {
   autolysisReturn: number;
   /** search radius for offspring placement */
   birthRadius: number;
+  /** flagellum force (mu·cell/tick²) */
+  thrustForce: number;
+  /** velocity multiplier per tick */
+  friction: number;
+  /** movement cost per active flagellum: kMove × mass (eu) */
+  kMove: number;
+  /** matter a mouth takes per tick */
+  biteSize: number;
+  /** energy transfer efficiency between trophic levels */
+  eatEfficiency: number;
+  /** spike damage per tick (mu) */
+  spikeDamage: number;
+  /** damage multiplier for cells adjacent to armor and for armor itself */
+  armorShield: number;
+  armorSelf: number;
 }
 
 export const DEFAULT_BALANCE: Balance = {
@@ -70,4 +85,12 @@ export const DEFAULT_BALANCE: Balance = {
   maxCells: 64,
   autolysisReturn: 0.5,
   birthRadius: 3,
+  thrustForce: 10,
+  friction: 0.7,
+  kMove: 0.3,
+  biteSize: 6,
+  eatEfficiency: 0.6,
+  spikeDamage: 4,
+  armorShield: 0.5,
+  armorSelf: 0.25,
 };

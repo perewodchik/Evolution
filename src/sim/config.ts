@@ -18,6 +18,8 @@ export interface WorldConfig {
   lightUpdateInterval: number;
   /** average initial soil nutrient per cell (mu) — defines M_total */
   nutrientPerCell: number;
+  /** uniform light and soil (tests) */
+  flat: boolean;
   /** fraction of cells that are walls */
   wallFraction: number;
   /** initial organisms */
@@ -27,6 +29,12 @@ export interface WorldConfig {
   reseed: boolean;
   /** cell types mutations may produce (unimplemented ones are excluded until their stage) */
   enabledCellTypes: CellType[];
+  /** brains may evolve (stage 3+) */
+  neural: boolean;
+  /** parasites with key/lock matching */
+  parasites: boolean;
+  /** gene exchange mechanism available */
+  exchange: boolean;
   balance: Balance;
 }
 
@@ -43,11 +51,15 @@ export function defaultConfig(overrides: Partial<WorldConfig> = {}): WorldConfig
     lightDrift: 8,
     lightUpdateInterval: 64,
     nutrientPerCell: 16,
+    flat: false,
     wallFraction: 0,
     initialOrganisms: 200,
     initialEnergy: 600,
     reseed: true,
-    enabledCellTypes: [CellType.Photo, CellType.Root, CellType.Store],
+    enabledCellTypes: [CellType.Photo, CellType.Root, CellType.Store, CellType.Mouth, CellType.Flagellum, CellType.Spike, CellType.Armor, CellType.Eye, CellType.Nose, CellType.Signal],
+    neural: true,
+    parasites: true,
+    exchange: true,
     balance: { ...DEFAULT_BALANCE },
     ...overrides,
   };

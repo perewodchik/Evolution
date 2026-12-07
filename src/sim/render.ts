@@ -40,6 +40,7 @@ export function renderWorld(sim: Sim, out: Uint8ClampedArray, scheme: ColorSchem
       const k = i * 4;
       const col = CELL_SPECS[c.type].color;
       let r = (col >> 16) & 255, g = (col >> 8) & 255, b = col & 255;
+      if (c.type === 10) { r = lr * o.signalOut; g = lg * o.signalOut; b = lb * o.signalOut; }
       if (scheme === 'lineage') {
         const shade = c.type === 0 ? 1.25 : 0.9;
         r = lr * shade; g = lg * shade; b = lb * shade;

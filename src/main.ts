@@ -126,6 +126,8 @@ worker.onmessage = async (e: MessageEvent<Message>) => {
     $('s-pop').textContent = fmt(m.stats.population);
     $('s-cells').textContent = fmt(m.stats.cells);
     $('s-max').textContent = String(m.stats.maxCells);
+    $('s-het').textContent = fmt(m.stats.heterotrophs);
+    $('s-mov').textContent = fmt(m.stats.movers);
     $('s-tps').textContent = fmt(m.tps);
     const inv = $('s-inv');
     inv.className = 'dot ' + (m.matterOk ? 'ok' : 'bad');

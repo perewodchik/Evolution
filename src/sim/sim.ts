@@ -1,11 +1,16 @@
 /** Simulation core: tick phases (docs/13-architecture.md §13.4). Pure, no DOM. */
 import { CELL_SPECS, CellType, DIR_DX, DIR_DY } from './cells';
 import { WorldConfig } from './config';
-import { GeneKind, GrowGene, LOCUS, MORPH_MAX, hashGenome, mutate, startGenome } from './genome';
+import { GeneKind, GrowGene, LOCUS, MORPH_MAX, distance, hashGenome, mutate, recombine, startGenome } from './genome';
 import { Ledger } from './ledger';
 import { Cell, DeathCause, Diet, Organism } from './organism';
 import { Hasher, Rng } from './rng';
 import { World } from './world';
+import { feedAll, moveAll } from './animals';
+import { INPUT_COUNT, OUTPUT_COUNT, brainCost, compileBrain } from './brain';
+import { ScentField, emitScents, fillInputs, readOutputs } from './senses';
+import { EXCHANGE, exchangeGenes, incompatibility, parasitesDecay, parasitesStep, releaseParasites } from './genetics';
+
 
 export interface SimEvent { tick: number; kind: string; text: string; orgId?: number }
 
@@ -22,11 +27,19 @@ export interface TickStats {
   freeMatter: number;
   maxCells: number;
   cellTypeCounts: number[];
+  /** organisms whose food energy exceeds light energy */
+  heterotrophs: number;
+  /** organisms with at least one flagellum */
+  movers: number;
 }
+
+/** nb9 index of the neighbour in world direction 0=up,1=right,2=down,3=left */
+const NB_OF_DIR = [1, 5, 7, 3];
 
 export class Sim {
   readonly world: World;
   readonly ledger = new Ledger();
+  readonly scent: ScentField;
   tick = 0;
   orgs: (Organism | null)[] = [];
   freeSlots: number[] = [];
@@ -39,6 +52,8 @@ export class Sim {
   /** cell types ever seen (for first-appearance events) */
   seenTypes = new Set<number>();
   reseeds = 0;
+  exchanges = 0;
+  recombinantBirths = 0;
   births = 0;
   deaths = 0;
   deathsByCause = [0, 0, 0, 0, 0, 0, 0];
@@ -59,12 +74,19 @@ export class Sim {
     this.rngMut = new Rng(cfg.seed, 3);
     this.rngLife = new Rng(cfg.seed, 4);
     this.crown = new Uint8Array(this.world.N);
+    this.scent = new ScentField(this.world.W, this.world.H);
     this.world.generate(this.rngWorld);
     this.totalMatter = this.world.sumMatter();
     this.seed(cfg.initialOrganisms);
   }
 
   readonly hid = (): number => this.nextHid++;
+
+  mutateGenome(g: Organism['genome']): Organism['genome'] {
+    return mutate(g, {
+      rng: this.rngMut, nextHid: this.hid, cellTypes: this.cfg.enabledCellTypes, neural: this.cfg.neural, inputs: INPUT_COUNT, outputs: OUTPUT_COUNT,
+    }).genome;
+  }
 
   log(kind: string, text: string, orgId?: number): void {
     this.events.push({ tick: this.tick, kind, text, orgId });
@@ -98,6 +120,24 @@ export class Sim {
     if (placed) this.log('seed', `Подсев: ${placed} одноклеточных`);
   }
 
+  /**
+   * Place an organism with an explicit body (tests, editor, paste). Matter comes from soil nearby,
+   * energy is injected (journalled). Returns null if the cells are not free.
+   */
+  spawn(genome: Organism['genome'], x: number, y: number, rot: number, layout: { type: number; dx: number; dy: number; dir: number }[], energy: number, matter = 0): Organism | null {
+    const w = this.world;
+    const o = new Organism(this.nextId++, 0, 0, genome, x, y, rot, this.tick);
+    for (const c of layout) if (w.occ[w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy))] !== 0) return null;
+    const need = layout.reduce((a, c) => a + CELL_SPECS[c.type].matter, 0) + matter;
+    o.matter = w.drawNutrient(x, y, need);
+    for (const c of layout) this.addCell(o, { ...c, hp: 0 }, true);
+    o.energy = this.ledger.inject(energy);
+    o.speciesId = o.id;
+    this.insert(o);
+    if (o.energy > o.capacity) o.energy -= this.ledger.dissipate(o.energy - o.capacity, 'overflow');
+    return o;
+  }
+
   private insert(o: Organism): void {
     const slot = this.freeSlots.length ? this.freeSlots.pop()! : this.orgs.length;
     o.slot = slot;
@@ -107,6 +147,7 @@ export class Sim {
       this.world.occ[c.wi] = slot + 1;
     }
     o.recompute();
+    o.brain = this.cfg.neural ? compileBrain(o.genome) : null;
     this.alive.push(o);
   }
 
@@ -144,15 +185,31 @@ export class Sim {
     // 1. environment
     if (this.tick % this.cfg.lightUpdateInterval === 0) w.updateLight(this.tick);
     if (this.tick % b.decayInterval === 0) w.decay(this.ledger);
+    if (this.tick % (b.decayInterval * 4) === 0) parasitesDecay(this);
     if (this.tick % b.nutrientDiffInterval === 0) w.diffuseNutrient();
 
     // order
     const order = this.alive.slice();
     this.rngOrder.shuffle(order);
 
+    // 2–3. senses and brains
+    this.scent.step();
+    for (const o of order) {
+      if (o.brain) { fillInputs(this, o, o.brain); o.brain.step(); }
+      readOutputs(o, o.brain);
+    }
+    emitScents(this, order);
+
+    // 4–5. thrust and movement; 7. feeding and attack
+    for (const o of order) { o.touch = 0; o.hurt = 0; }
+    moveAll(this, order);
+    if (this.cfg.exchange) exchangeGenes(this, order);
+    feedAll(this, order);
+    parasitesStep(this, order);
+
     // 8. metabolism: photosynthesis with geometric shading
     this.computeCrown(order);
-    for (const o of order) if (o.alive) this.metabolize(o);
+    for (const o of order) if (o.alive && o.cells.length) this.metabolize(o);
 
     // 9. development
     for (const o of order) if (o.alive && (o.age + o.id) % b.growthInterval === 0) this.grow(o);
@@ -192,6 +249,7 @@ export class Sim {
     const matterCap = Math.max(20, Math.floor(g[LOCUS.matterCapacity] * o.bodyMatter));
     const center = b.crownCenter, side = (1 - b.crownCenter) / 8;
     for (const c of o.cells) {
+      if (c.defect) continue;
       if (c.type === CellType.Photo) {
         const nb = this.nb9(c.wi!);
         let e = 0;
@@ -200,11 +258,11 @@ export class Sim {
           e += (w.light[j] * (k === 4 ? center : side)) / cr[j];
         }
         income += (e / 65535) * b.photoMax;
-        if (o.matter < matterCap) o.matter += this.uptake(c.wi!, b.photoUptake);
+        if (o.matter < matterCap) o.matter += this.uptake(c.wi!, b.photoUptake, o.rot);
       } else if (c.type === CellType.Nucleus && o.matter < matterCap) {
-        o.matter += this.uptake(c.wi!, b.photoUptake);
+        o.matter += this.uptake(c.wi!, b.photoUptake, o.rot);
       } else if (c.type === CellType.Root && o.matter < matterCap) {
-        o.matter += this.uptake(c.wi!, b.rootUptake);
+        o.matter += this.uptake(c.wi!, b.rootUptake, o.rot);
       }
     }
     const inc = Math.floor(income);
@@ -212,7 +270,7 @@ export class Sim {
     o.diet[Diet.Light] += inc;
 
     // upkeep, repair, aging
-    const up = o.upkeep;
+    const up = o.upkeep + brainCost(o.brain) + (o.packet ? EXCHANGE.packetUpkeep : 0);
     const repair = Math.floor(g[LOCUS.repairInvestment] * b.repairBudget * up);
     const pay = Math.min(o.energy, up);
     o.energy -= this.ledger.dissipate(pay, 'upkeep');
@@ -251,13 +309,15 @@ export class Sim {
   }
 
   /** Take up to `rate` nutrient from the richest of the cell and its 4 neighbours. */
-  private uptake(i: number, rate: number): number {
+  /** Take up to `rate` nutrient from the richest of the cell and its 4 neighbours (ties: body-relative order, A3). */
+  private uptake(i: number, rate: number, rot: number): number {
     const w = this.world;
     const nb = this.nb9(i);
     let best = i;
-    for (const k of [1, 3, 5, 7]) {
-      const j = nb[k];
-      if (w.nutrient[j] > w.nutrient[best]) best = j;
+    for (let j = 0; j < 4; j++) {
+      const k = (rot + j) & 3;
+      const n = nb[NB_OF_DIR[k]];
+      if (w.nutrient[n] > w.nutrient[best]) best = n;
     }
     const t = Math.min(rate, w.nutrient[best]);
     w.nutrient[best] -= t;
@@ -279,12 +339,12 @@ export class Sim {
   }
 
   /** Remove a cell; its matter goes to the organism (autolysis) or to dead matter. Keeps body connected. */
-  private removeCell(o: Organism, idx: number, autolysis: boolean): void {
+  removeCell(o: Organism, idx: number, autolysis: boolean): void {
     const w = this.world;
     const c = o.cells[idx];
     const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
     w.occ[j] = 0;
-    const m = CELL_SPECS[c.type].matter;
+    const m = c.hp;
     if (autolysis) o.matter += m;
     else this.dropDead(j, m, 0, CELL_SPECS[c.type].animal);
     o.cells.splice(idx, 1);
@@ -294,7 +354,7 @@ export class Sim {
   }
 
   /** Cells no longer connected to the nucleus become dead matter. */
-  private pruneDisconnected(o: Organism): void {
+  pruneDisconnected(o: Organism): void {
     const key = (x: number, y: number) => (x + 64) * 256 + (y + 64);
     const set = new Map<number, number>();
     o.cells.forEach((c, i) => set.set(key(c.dx, c.dy), i));
@@ -316,12 +376,12 @@ export class Sim {
       if (seen[i]) { keep.push(c); return; }
       const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
       w.occ[j] = 0;
-      this.dropDead(j, CELL_SPECS[c.type].matter, 0, CELL_SPECS[c.type].animal);
+      this.dropDead(j, c.hp, 0, CELL_SPECS[c.type].animal);
     });
     o.cells = keep;
   }
 
-  private dropDead(j: number, matter: number, energy: number, animal: boolean): void {
+  dropDead(j: number, matter: number, energy: number, animal: boolean): void {
     const w = this.world;
     if (animal) { w.meat[j] += matter; w.meatEnergy[j] += energy; }
     else { w.detritus[j] += matter; w.detritusEnergy[j] += energy; }
@@ -331,6 +391,7 @@ export class Sim {
     if (!o.alive) return;
     const w = this.world;
     o.alive = false;
+    releaseParasites(this, o);
     this.deaths++;
     this.deathsByCause[cause]++;
     // distribute energy over cells by capacity
@@ -343,7 +404,7 @@ export class Sim {
       w.occ[j] = 0;
       const e = Math.floor((o.energy * CELL_SPECS[c.type].capacity) / cap);
       left -= e;
-      this.dropDead(j, CELL_SPECS[c.type].matter, e, CELL_SPECS[c.type].animal);
+      this.dropDead(j, c.hp, e, CELL_SPECS[c.type].animal);
       if (c.type === CellType.Nucleus) nucIdx = j;
     }
     // remainder energy and free matter at nucleus
@@ -394,7 +455,7 @@ export class Sim {
     if (w.occ[j] !== 0) return false;
     const s = CELL_SPECS[type];
     if (o.matter < s.matter || o.energy < s.build) return false;
-    this.addCell(o, { type, dx: tx, dy: ty, dir: orient, hp: 0 });
+    this.addCell(o, { type, dx: tx, dy: ty, dir: orient, hp: 0, defect: o.defectRate > 0 && this.rngLife.chance(o.defectRate) });
     return true;
   }
 
@@ -402,7 +463,8 @@ export class Sim {
 
   private tryReproduce(o: Organism): void {
     const b = this.cfg.balance, g = o.genome.reg;
-    if (o.energy < g[LOCUS.divThreshold] * o.capacity) return;
+    if (o.reproOut < -0.5) return;
+    if (o.reproOut <= 0.5 && o.energy < g[LOCUS.divThreshold] * o.capacity) return;
     const nuc = CELL_SPECS[CellType.Nucleus];
     if (o.matter < nuc.matter) return;
     const copy = Math.ceil(o.genome.genes.length * b.copyCostPerGene * (1 + b.fidelityCost / g[LOCUS.mutationRate]));
@@ -420,11 +482,18 @@ export class Sim {
     const childM = nuc.matter + extra;
     o.matter -= childM;
     // genome
-    const { genome } = mutate(o.genome, {
-      rng: this.rngMut, nextHid: this.hid, cellTypes: this.cfg.enabledCellTypes, neural: false, inputs: 1, outputs: 1,
-    });
+    let base = o.genome, mateId = 0, defectRate = 0;
+    if (o.packet && this.rngLife.chance(g[LOCUS.recombRate])) {
+      defectRate = incompatibility(distance(o.genome, o.packet));
+      base = recombine(o.genome, o.packet, this.rngMut);
+      mateId = o.packetFrom;
+      o.packet = null;
+      this.recombinantBirths++;
+    }
+    const genome = this.mutateGenome(base);
     const x = spot % w.W, y = (spot / w.W) | 0;
-    const child = new Organism(this.nextId++, o.id, 0, genome, x, y, this.rngLife.int(4), this.tick);
+    const child = new Organism(this.nextId++, o.id, mateId, genome, x, y, this.rngLife.int(4), this.tick);
+    child.defectRate = defectRate;
     child.matter = childM;
     child.energy = childE;
     child.generation = o.generation + 1;
@@ -469,17 +538,21 @@ export class Sim {
   }
 
   stats(): TickStats {
-    let cells = 0, body = 0, free = 0, maxCells = 0;
+    let cells = 0, body = 0, free = 0, maxCells = 0, het = 0, movers = 0;
     const types = new Array(CELL_SPECS.length).fill(0);
     for (const o of this.alive) {
       cells += o.cells.length; body += o.bodyMatter; free += o.matter;
       if (o.cells.length > maxCells) maxCells = o.cells.length;
-      for (const c of o.cells) types[c.type]++;
+      let mv = false;
+      for (const c of o.cells) { types[c.type]++; if (c.type === CellType.Flagellum) mv = true; }
+      if (mv) movers++;
+      const d = o.diet;
+      if (d[1] + d[2] + d[3] + d[4] > d[0]) het++;
     }
     return {
       tick: this.tick, population: this.alive.length, cells, births: this.births, deaths: this.deaths,
       deathsByCause: this.deathsByCause.slice(), lightIn: this.ledger.tickLight, dissipated: this.ledger.tickDissipated,
-      bodyMatter: body, freeMatter: free, maxCells, cellTypeCounts: types,
+      bodyMatter: body, freeMatter: free, maxCells, cellTypeCounts: types, heterotrophs: het, movers,
     };
   }
 
@@ -487,7 +560,7 @@ export class Sim {
   hash(): number {
     const h = new Hasher();
     const w = this.world;
-    h.int(this.tick).array(w.occ).array(w.nutrient).array(w.detritus).array(w.meat).array(w.detritusEnergy).array(w.meatEnergy);
+    h.int(this.tick).array(w.occ).array(w.parasites).array(w.parasiteKey).array(w.nutrient).array(w.detritus).array(w.meat).array(w.detritusEnergy).array(w.meatEnergy);
     for (const o of this.alive) {
       h.int(o.id).int(o.x).int(o.y).int(o.rot).int(o.energy).int(o.matter).num(o.damage).int(o.cells.length);
       for (const c of o.cells) h.int(c.type).int(c.dx).int(c.dy).int(c.dir);
