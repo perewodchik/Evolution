@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Эволюция</title>
+  <link rel="stylesheet" href="/src/ui/style.css" />
+</head>
+<body>
+  <header id="top">
+    <div class="group">
+      <button id="play" title="Пуск/пауза (пробел)">▶</button>
+      <button id="step" title="Шаг (.)">⏭</button>
+      <span class="seg" id="speeds">
+        <button data-speed="1" class="on">×1</button><button data-speed="10">×10</button><button data-speed="100">×100</button><button data-speed="0">MAX</button>
+      </span>
+    </div>
+    <div class="group stats">
+      <span>тик <b id="s-tick">0</b></span>
+      <span>особей <b id="s-pop">0</b></span>
+      <span>клеток <b id="s-cells">0</b></span>
+      <span>макс. тело <b id="s-max">0</b></span>
+      <span><b id="s-tps">0</b> т/с</span>
+      <span id="s-inv" class="dot ok" title="Сохранение вещества">●</span>
+    </div>
+    <div class="group">
+      <label>seed <input id="seed" type="number" value="1" /></label>
+      <select id="size"><option value="128">128²</option><option value="256" selected>256²</option><option value="512">512²</option></select>
+      <button id="new">Новый мир</button>
+    </div>
+  </header>
+  <main>
+    <aside id="left">
+      <h3>Окраска</h3>
+      <div class="seg" id="schemes"><button data-scheme="anatomy" class="on">анатомия</button><button data-scheme="lineage">линии</button></div>
+      <h3>Слой</h3>
+      <div class="seg col" id="overlays">
+        <button data-overlay="none" class="on">нет</button><button data-overlay="light">свет</button><button data-overlay="nutrient">почва</button><button data-overlay="dead">детрит / мясо</button>
+      </div>
+      <h3>Клетки</h3>
+      <div id="legend"></div>
+      <h3>Журнал</h3>
+      <ol id="events"></ol>
+    </aside>
+    <section id="view"><canvas id="world"></canvas><div id="hint">колесо — зум, перетаскивание — сдвиг, клик — выбрать</div></section>
+    <aside id="right">
+      <h3>Инспектор</h3>
+      <div id="inspector"><p class="dim">Кликните по организму</p></div>
+    </aside>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,517 @@
+/** Simulation core: tick phases (docs/13-architecture.md §13.4). Pure, no DOM. */
+import { CELL_SPECS, CellType, DIR_DX, DIR_DY } from './cells';
+import { WorldConfig } from './config';
+import { GeneKind, GrowGene, LOCUS, MORPH_MAX, hashGenome, mutate, startGenome } from './genome';
+import { Ledger } from './ledger';
+import { Cell, DeathCause, Diet, Organism } from './organism';
+import { Hasher, Rng } from './rng';
+import { World } from './world';
+
+export interface SimEvent { tick: number; kind: string; text: string; orgId?: number }
+
+export interface TickStats {
+  tick: number;
+  population: number;
+  cells: number;
+  births: number;
+  deaths: number;
+  deathsByCause: number[];
+  lightIn: number;
+  dissipated: number;
+  bodyMatter: number;
+  freeMatter: number;
+  maxCells: number;
+  cellTypeCounts: number[];
+}
+
+export class Sim {
+  readonly world: World;
+  readonly ledger = new Ledger();
+  tick = 0;
+  orgs: (Organism | null)[] = [];
+  freeSlots: number[] = [];
+  alive: Organism[] = [];
+  nextId = 1;
+  nextHid = 1;
+  /** M_total: fixed at creation */
+  totalMatter = 0;
+  events: SimEvent[] = [];
+  /** cell types ever seen (for first-appearance events) */
+  seenTypes = new Set<number>();
+  reseeds = 0;
+  births = 0;
+  deaths = 0;
+  deathsByCause = [0, 0, 0, 0, 0, 0, 0];
+
+  // independent RNG streams (docs/12 §12.1)
+  readonly rngWorld: Rng;
+  readonly rngOrder: Rng;
+  readonly rngMut: Rng;
+  readonly rngLife: Rng;
+
+  /** scratch: crown overlap counts per cell */
+  private crown: Uint8Array;
+
+  constructor(readonly cfg: WorldConfig) {
+    this.world = new World(cfg);
+    this.rngWorld = new Rng(cfg.seed, 1);
+    this.rngOrder = new Rng(cfg.seed, 2);
+    this.rngMut = new Rng(cfg.seed, 3);
+    this.rngLife = new Rng(cfg.seed, 4);
+    this.crown = new Uint8Array(this.world.N);
+    this.world.generate(this.rngWorld);
+    this.totalMatter = this.world.sumMatter();
+    this.seed(cfg.initialOrganisms);
+  }
+
+  readonly hid = (): number => this.nextHid++;
+
+  log(kind: string, text: string, orgId?: number): void {
+    this.events.push({ tick: this.tick, kind, text, orgId });
+    if (this.events.length > 5000) this.events.splice(0, 1000);
+  }
+
+  // ------------------------------------------------------------ seeding
+
+  /** Spawn start organisms in bright free cells; matter drawn from soil, energy injected. */
+  seed(n: number): void {
+    const w = this.world;
+    let placed = 0;
+    for (let attempt = 0; attempt < n * 50 && placed < n; attempt++) {
+      const x = this.rngWorld.int(w.W), y = this.rngWorld.int(w.H);
+      const i = w.idx(x, y);
+      if (w.occ[i] !== 0 || w.light[i] < 30000) continue;
+      const fy = w.idx(x, y - 1);
+      if (w.occ[fy] !== 0) continue;
+      const genome = startGenome(this.rngWorld, this.hid);
+      const o = new Organism(this.nextId++, 0, 0, genome, x, y, 0, this.tick);
+      const need = CELL_SPECS[CellType.Nucleus].matter + CELL_SPECS[CellType.Photo].matter;
+      const got = w.drawNutrient(x, y, need);
+      o.matter = got;
+      if (!this.addCell(o, { type: CellType.Nucleus, dx: 0, dy: 0, dir: 0, hp: 0 }, true)) { w.nutrient[i] += got; continue; }
+      this.addCell(o, { type: CellType.Photo, dx: 0, dy: -1, dir: 0, hp: 0 }, true);
+      o.energy = this.ledger.inject(this.cfg.initialEnergy);
+      o.speciesId = o.id;
+      this.insert(o);
+      placed++;
+    }
+    if (placed) this.log('seed', `Подсев: ${placed} одноклеточных`);
+  }
+
+  private insert(o: Organism): void {
+    const slot = this.freeSlots.length ? this.freeSlots.pop()! : this.orgs.length;
+    o.slot = slot;
+    this.orgs[slot] = o;
+    for (const c of o.cells) {
+      c.wi = this.world.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
+      this.world.occ[c.wi] = slot + 1;
+    }
+    o.recompute();
+    this.alive.push(o);
+  }
+
+  /** Build a cell: takes matter from o.matter; when `free`, build energy is not charged. */
+  private addCell(o: Organism, c: Cell, free = false): boolean {
+    const s = CELL_SPECS[c.type];
+    if (o.matter < s.matter) return false;
+    if (!free) {
+      if (o.energy < s.build) return false;
+      o.energy -= this.ledger.dissipate(s.build, 'build');
+    }
+    o.matter -= s.matter;
+    c.hp = s.matter;
+    o.cells.push(c);
+    if (o.slot >= 0) {
+      c.wi = this.world.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
+      this.world.occ[c.wi] = o.slot + 1;
+      o.recompute();
+    }
+    if (!this.seenTypes.has(c.type)) {
+      this.seenTypes.add(c.type);
+      if (this.tick > 0) this.log('first-organ', `Первая клетка типа «${s.name}»`, o.id);
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------ tick
+
+  step(): void {
+    const w = this.world, b = this.cfg.balance;
+    this.ledger.resetTick();
+    this.births = 0; this.deaths = 0;
+    this.deathsByCause.fill(0);
+
+    // 1. environment
+    if (this.tick % this.cfg.lightUpdateInterval === 0) w.updateLight(this.tick);
+    if (this.tick % b.decayInterval === 0) w.decay(this.ledger);
+    if (this.tick % b.nutrientDiffInterval === 0) w.diffuseNutrient();
+
+    // order
+    const order = this.alive.slice();
+    this.rngOrder.shuffle(order);
+
+    // 8. metabolism: photosynthesis with geometric shading
+    this.computeCrown(order);
+    for (const o of order) if (o.alive) this.metabolize(o);
+
+    // 9. development
+    for (const o of order) if (o.alive && (o.age + o.id) % b.growthInterval === 0) this.grow(o);
+
+    // 10. reproduction
+    for (const o of order) if (o.alive) this.tryReproduce(o);
+
+    // 11. cleanup
+    this.alive = this.alive.filter((o) => o.alive);
+    for (const o of this.alive) o.age++;
+
+    if (this.alive.length === 0 && this.cfg.reseed) {
+      this.reseeds++;
+      this.log('extinction', 'Жизнь угасла — подсев');
+      this.seed(this.cfg.initialOrganisms);
+    }
+    this.tick++;
+  }
+
+  private computeCrown(order: Organism[]): void {
+    const cr = this.crown;
+    cr.fill(0);
+    for (const o of order) {
+      for (const c of o.cells) {
+        if (c.type !== CellType.Photo) continue;
+        const nb = this.nb9(c.wi!);
+        for (let k = 0; k < 9; k++) { const j = nb[k]; if (cr[j] < 255) cr[j]++; }
+      }
+    }
+  }
+
+  private metabolize(o: Organism): void {
+    const w = this.world, b = this.cfg.balance, cr = this.crown;
+    const g = o.genome.reg;
+    // income
+    let income = 0;
+    const matterCap = Math.max(20, Math.floor(g[LOCUS.matterCapacity] * o.bodyMatter));
+    const center = b.crownCenter, side = (1 - b.crownCenter) / 8;
+    for (const c of o.cells) {
+      if (c.type === CellType.Photo) {
+        const nb = this.nb9(c.wi!);
+        let e = 0;
+        for (let k = 0; k < 9; k++) {
+          const j = nb[k];
+          e += (w.light[j] * (k === 4 ? center : side)) / cr[j];
+        }
+        income += (e / 65535) * b.photoMax;
+        if (o.matter < matterCap) o.matter += this.uptake(c.wi!, b.photoUptake);
+      } else if (c.type === CellType.Nucleus && o.matter < matterCap) {
+        o.matter += this.uptake(c.wi!, b.photoUptake);
+      } else if (c.type === CellType.Root && o.matter < matterCap) {
+        o.matter += this.uptake(c.wi!, b.rootUptake);
+      }
+    }
+    const inc = Math.floor(income);
+    o.energy += this.ledger.light(inc);
+    o.diet[Diet.Light] += inc;
+
+    // upkeep, repair, aging
+    const up = o.upkeep;
+    const repair = Math.floor(g[LOCUS.repairInvestment] * b.repairBudget * up);
+    const pay = Math.min(o.energy, up);
+    o.energy -= this.ledger.dissipate(pay, 'upkeep');
+    if (pay < up) {
+      // starvation: shed a cell (its matter returns to free matter pool), or die
+      if (!this.starve(o)) { this.kill(o, DeathCause.Starvation); return; }
+    }
+    const rpay = Math.min(o.energy, repair);
+    o.energy -= this.ledger.dissipate(rpay, 'repair');
+    o.damage = Math.max(0, o.damage + up * b.agingRate - rpay * b.repairEfficiency);
+
+    // overflow
+    if (o.energy > o.capacity) o.energy -= this.ledger.dissipate(o.energy - o.capacity, 'overflow');
+    // excretion
+    if (o.matter > matterCap * 2) {
+      const ex = o.matter - matterCap * 2;
+      o.matter -= ex; w.nutrient[w.idx(o.x, o.y)] += ex;
+    }
+    // mortality (Gompertz-like)
+    const r = o.damage / b.damageScale;
+    const p = b.baseMortality + r * r * r * r;
+    if (this.rngLife.chance(p)) this.kill(o, r > 0.5 ? DeathCause.Aging : DeathCause.Background);
+  }
+
+  private nbBuf = new Int32Array(9);
+  /** 3×3 neighbourhood of a world index (row-major, centre = 4), torus-wrapped. Reuses a buffer. */
+  nb9(i: number): Int32Array {
+    const W = this.world.W, H = this.world.H, x = i % W, y = (i - x) / W;
+    const xl = x === 0 ? W - 1 : x - 1, xr = x === W - 1 ? 0 : x + 1;
+    const yu = y === 0 ? H - 1 : y - 1, yd = y === H - 1 ? 0 : y + 1;
+    const b = this.nbBuf;
+    b[0] = yu * W + xl; b[1] = yu * W + x; b[2] = yu * W + xr;
+    b[3] = y * W + xl; b[4] = i; b[5] = y * W + xr;
+    b[6] = yd * W + xl; b[7] = yd * W + x; b[8] = yd * W + xr;
+    return b;
+  }
+
+  /** Take up to `rate` nutrient from the richest of the cell and its 4 neighbours. */
+  private uptake(i: number, rate: number): number {
+    const w = this.world;
+    const nb = this.nb9(i);
+    let best = i;
+    for (const k of [1, 3, 5, 7]) {
+      const j = nb[k];
+      if (w.nutrient[j] > w.nutrient[best]) best = j;
+    }
+    const t = Math.min(rate, w.nutrient[best]);
+    w.nutrient[best] -= t;
+    return t;
+  }
+
+  /** Remove the outermost non-nucleus cell. Returns false if only the nucleus is left. */
+  private starve(o: Organism): boolean {
+    let best = -1, bestD = -1;
+    for (let i = 0; i < o.cells.length; i++) {
+      const c = o.cells[i];
+      if (c.type === CellType.Nucleus) continue;
+      const d = Math.abs(c.dx) + Math.abs(c.dy);
+      if (d > bestD) { bestD = d; best = i; }
+    }
+    if (best < 0) return false;
+    this.removeCell(o, best, true);
+    return true;
+  }
+
+  /** Remove a cell; its matter goes to the organism (autolysis) or to dead matter. Keeps body connected. */
+  private removeCell(o: Organism, idx: number, autolysis: boolean): void {
+    const w = this.world;
+    const c = o.cells[idx];
+    const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
+    w.occ[j] = 0;
+    const m = CELL_SPECS[c.type].matter;
+    if (autolysis) o.matter += m;
+    else this.dropDead(j, m, 0, CELL_SPECS[c.type].animal);
+    o.cells.splice(idx, 1);
+    this.pruneDisconnected(o);
+    o.recompute();
+    if (o.energy > o.capacity) o.energy -= this.ledger.dissipate(o.energy - o.capacity, 'overflow');
+  }
+
+  /** Cells no longer connected to the nucleus become dead matter. */
+  private pruneDisconnected(o: Organism): void {
+    const key = (x: number, y: number) => (x + 64) * 256 + (y + 64);
+    const set = new Map<number, number>();
+    o.cells.forEach((c, i) => set.set(key(c.dx, c.dy), i));
+    const seen = new Uint8Array(o.cells.length);
+    const nuc = o.cells.findIndex((c) => c.type === CellType.Nucleus);
+    if (nuc < 0) return;
+    const stack = [nuc]; seen[nuc] = 1;
+    while (stack.length) {
+      const c = o.cells[stack.pop()!];
+      for (let k = 0; k < 4; k++) {
+        const n = set.get(key(c.dx + DIR_DX[k], c.dy + DIR_DY[k]));
+        if (n !== undefined && !seen[n]) { seen[n] = 1; stack.push(n); }
+      }
+    }
+    if (seen.every((s) => s === 1)) return;
+    const w = this.world;
+    const keep: Cell[] = [];
+    o.cells.forEach((c, i) => {
+      if (seen[i]) { keep.push(c); return; }
+      const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
+      w.occ[j] = 0;
+      this.dropDead(j, CELL_SPECS[c.type].matter, 0, CELL_SPECS[c.type].animal);
+    });
+    o.cells = keep;
+  }
+
+  private dropDead(j: number, matter: number, energy: number, animal: boolean): void {
+    const w = this.world;
+    if (animal) { w.meat[j] += matter; w.meatEnergy[j] += energy; }
+    else { w.detritus[j] += matter; w.detritusEnergy[j] += energy; }
+  }
+
+  kill(o: Organism, cause: DeathCause): void {
+    if (!o.alive) return;
+    const w = this.world;
+    o.alive = false;
+    this.deaths++;
+    this.deathsByCause[cause]++;
+    // distribute energy over cells by capacity
+    const cap = o.capacity || 1;
+    let left = o.energy;
+    let nucIdx = 0;
+    for (let i = 0; i < o.cells.length; i++) {
+      const c = o.cells[i];
+      const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
+      w.occ[j] = 0;
+      const e = Math.floor((o.energy * CELL_SPECS[c.type].capacity) / cap);
+      left -= e;
+      this.dropDead(j, CELL_SPECS[c.type].matter, e, CELL_SPECS[c.type].animal);
+      if (c.type === CellType.Nucleus) nucIdx = j;
+    }
+    // remainder energy and free matter at nucleus
+    this.dropDead(nucIdx, o.matter, left, false);
+    o.energy = 0; o.matter = 0;
+    o.cells = [];
+    this.orgs[o.slot] = null;
+    this.freeSlots.push(o.slot);
+  }
+
+  // ------------------------------------------------------------ development (docs/04 §4.3)
+
+  private grow(o: Organism): void {
+    const b = this.cfg.balance;
+    if (o.cells.length >= b.maxCells) return;
+    const g = o.genome.reg;
+    if (o.energy < g[LOCUS.growthReserve] * o.capacity) return;
+    const w = this.world;
+    // deterministic cell order: by manhattan distance, then dy, then dx
+    const cells = o.cells.slice().sort((a, c) =>
+      (Math.abs(a.dx) + Math.abs(a.dy)) - (Math.abs(c.dx) + Math.abs(c.dy)) || a.dy - c.dy || a.dx - c.dx);
+    for (const gene of o.genome.genes) {
+      if (gene.kind !== GeneKind.Grow || !gene.enabled) continue;
+      if (o.age < gene.ageMin) continue;
+      for (const c of cells) {
+        if (!matchGrow(gene, c)) continue;
+        const tx = c.dx + DIR_DX[gene.dir], ty = c.dy + DIR_DY[gene.dir];
+        if (this.tryPlace(o, gene.type, tx, ty, gene.orient, w)) return;
+        if (gene.mirror && tx !== 0) {
+          const mo = gene.orient === 1 ? 3 : gene.orient === 3 ? 1 : gene.orient;
+          if (this.adjacentToBody(o, -tx, ty) && this.tryPlace(o, gene.type, -tx, ty, mo, w)) return;
+        }
+      }
+    }
+  }
+
+  private adjacentToBody(o: Organism, x: number, y: number): boolean {
+    for (let k = 0; k < 4; k++) if (o.hasCellAt(x + DIR_DX[k], y + DIR_DY[k])) return true;
+    return false;
+  }
+
+  /** returns true if a cell was built (growth step consumed) */
+  private tryPlace(o: Organism, type: number, tx: number, ty: number, orient: number, w: World): boolean {
+    if (Math.abs(tx) > MORPH_MAX || Math.abs(ty) > MORPH_MAX) return false;
+    if (type === CellType.Nucleus) return false;
+    if (o.hasCellAt(tx, ty)) return false;
+    const j = w.idx(o.wx(tx, ty), o.wy(tx, ty));
+    if (w.occ[j] !== 0) return false;
+    const s = CELL_SPECS[type];
+    if (o.matter < s.matter || o.energy < s.build) return false;
+    this.addCell(o, { type, dx: tx, dy: ty, dir: orient, hp: 0 });
+    return true;
+  }
+
+  // ------------------------------------------------------------ reproduction (docs/05 §5.1)
+
+  private tryReproduce(o: Organism): void {
+    const b = this.cfg.balance, g = o.genome.reg;
+    if (o.energy < g[LOCUS.divThreshold] * o.capacity) return;
+    const nuc = CELL_SPECS[CellType.Nucleus];
+    if (o.matter < nuc.matter) return;
+    const copy = Math.ceil(o.genome.genes.length * b.copyCostPerGene * (1 + b.fidelityCost / g[LOCUS.mutationRate]));
+    const avail = o.energy - copy - nuc.build;
+    const childE = Math.min(nuc.capacity, Math.floor(g[LOCUS.offspringEnergy] * avail));
+    if (childE < b.minZygoteEnergy || avail - childE < 0) return;
+    const spot = this.findBirthSpot(o);
+    if (spot < 0) return;
+    const w = this.world;
+    // pay
+    o.energy -= this.ledger.dissipate(copy, 'copy');
+    o.energy -= this.ledger.dissipate(nuc.build, 'build');
+    o.energy -= childE;
+    const extra = Math.floor(g[LOCUS.offspringMatter] * (o.matter - nuc.matter));
+    const childM = nuc.matter + extra;
+    o.matter -= childM;
+    // genome
+    const { genome } = mutate(o.genome, {
+      rng: this.rngMut, nextHid: this.hid, cellTypes: this.cfg.enabledCellTypes, neural: false, inputs: 1, outputs: 1,
+    });
+    const x = spot % w.W, y = (spot / w.W) | 0;
+    const child = new Organism(this.nextId++, o.id, 0, genome, x, y, this.rngLife.int(4), this.tick);
+    child.matter = childM;
+    child.energy = childE;
+    child.generation = o.generation + 1;
+    child.speciesId = o.speciesId;
+    this.addCell(child, { type: CellType.Nucleus, dx: 0, dy: 0, dir: 0, hp: 0 }, true);
+    this.insert(child);
+    o.children++;
+    this.births++;
+  }
+
+  private findBirthSpot(o: Organism): number {
+    const w = this.world, R = this.cfg.balance.birthRadius;
+    for (let r = 1; r <= R; r++) {
+      const cand: number[] = [];
+      for (const c of o.cells) {
+        const cx = o.wx(c.dx, c.dy), cy = o.wy(c.dx, c.dy);
+        for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const j = w.idx(cx + dx, cy + dy);
+          if (w.occ[j] === 0) cand.push(j);
+        }
+      }
+      if (cand.length) return cand[this.rngLife.int(cand.length)];
+    }
+    return -1;
+  }
+
+  // ------------------------------------------------------------ accounting
+
+  /** E = Σ organism energy + dead-matter energy */
+  totalEnergy(): number {
+    let s = this.world.sumDeadEnergy();
+    for (const o of this.alive) s += o.energy;
+    return s;
+  }
+
+  /** Σ all matter; must equal totalMatter */
+  matterNow(): number {
+    let s = this.world.sumMatter();
+    for (const o of this.alive) s += o.matter + o.bodyMatter;
+    return s;
+  }
+
+  stats(): TickStats {
+    let cells = 0, body = 0, free = 0, maxCells = 0;
+    const types = new Array(CELL_SPECS.length).fill(0);
+    for (const o of this.alive) {
+      cells += o.cells.length; body += o.bodyMatter; free += o.matter;
+      if (o.cells.length > maxCells) maxCells = o.cells.length;
+      for (const c of o.cells) types[c.type]++;
+    }
+    return {
+      tick: this.tick, population: this.alive.length, cells, births: this.births, deaths: this.deaths,
+      deathsByCause: this.deathsByCause.slice(), lightIn: this.ledger.tickLight, dissipated: this.ledger.tickDissipated,
+      bodyMatter: body, freeMatter: free, maxCells, cellTypeCounts: types,
+    };
+  }
+
+  /** Deterministic hash of full state (A7). */
+  hash(): number {
+    const h = new Hasher();
+    const w = this.world;
+    h.int(this.tick).array(w.occ).array(w.nutrient).array(w.detritus).array(w.meat).array(w.detritusEnergy).array(w.meatEnergy);
+    for (const o of this.alive) {
+      h.int(o.id).int(o.x).int(o.y).int(o.rot).int(o.energy).int(o.matter).num(o.damage).int(o.cells.length);
+      for (const c of o.cells) h.int(c.type).int(c.dx).int(c.dy).int(c.dir);
+      hashGenome(o.genome, h);
+    }
+    return h.digest();
+  }
+
+  findOrganismAt(x: number, y: number): Organism | null {
+    const v = this.world.occ[this.world.idx(x, y)];
+    if (v <= 0) return null;
+    return this.orgs[v - 1] ?? null;
+  }
+}
+
+export function matchGrow(g: GrowGene, c: Cell): boolean {
+  if (g.src !== -1 && g.src !== c.type) return false;
+  const d = Math.abs(c.dx) + Math.abs(c.dy);
+  if (d < g.dMin || d > g.dMax) return false;
+  const a = -c.dy;
+  if (a < g.aMin || a > g.aMax) return false;
+  const l = Math.abs(c.dx);
+  if (l < g.lMin || l > g.lMax) return false;
+  return true;
+}
+
+
