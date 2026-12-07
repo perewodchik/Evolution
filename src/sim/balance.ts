@@ -11,6 +11,8 @@ export interface Balance {
   photoUptake: number;
   /** matter uptake per tick: root cell (own + 4 neighbours) */
   rootUptake: number;
+  /** dead organic matter a root absorbs per tick (mu) */
+  rootOrganic: number;
   /** genome copy cost per gene (eu) */
   copyCostPerGene: number;
   /** extra fidelity cost factor: copy × (1 + fidelityCost / mutationRate) */
@@ -67,6 +69,7 @@ export const DEFAULT_BALANCE: Balance = {
   crownCenter: 0.5,
   photoUptake: 1,
   rootUptake: 4,
+  rootOrganic: 2,
   copyCostPerGene: 2,
   fidelityCost: 0.2,
   minZygoteEnergy: 150,

@@ -20,9 +20,18 @@ export interface OrganismInfo {
   cells: { type: number; dx: number; dy: number; dir: number }[];
   genome: { reg: Record<string, number>; genes: unknown[] };
   diet: number[];
+  mateId: number; infection: number; hasPacket: boolean; role: number;
+  brain: { neurons: number; synapses: number; nodes: number[]; edges: [number, number, number][]; values: number[]; outputs: number[] } | null;
+  species: SpeciesSummary | null;
+}
+
+export interface SpeciesSummary {
+  id: number; parentId: number; name: string; hue: number; count: number; peak: number; peakTick: number;
+  founded: number; extinct: number; role: number; traits: string[]; deaths: number[]; totalBorn: number;
 }
 
 export type Message =
+  | { type: 'series'; series: Record<string, number[]>; muller: { tick: number; counts: [number, number][] }[]; species: SpeciesSummary[] }
   | { type: 'frame'; width: number; height: number; pixels: ArrayBuffer; tick: number }
   | { type: 'stats'; stats: TickStats; tps: number; matterOk: boolean; playing: boolean; reseeds: number }
   | { type: 'events'; events: SimEvent[] }

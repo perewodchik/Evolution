@@ -3,7 +3,24 @@ import { defaultConfig } from '../sim/config';
 import { LOCI } from '../sim/genome';
 import { ColorScheme, Overlay, renderWorld } from '../sim/render';
 import { Sim } from '../sim/sim';
-import type { Command, Message, OrganismInfo, Speed } from './protocol';
+import type { Command, Message, OrganismInfo, SpeciesSummary, Speed } from './protocol';
+import { roleOf, Species } from '../sim/species';
+import { INPUT_COUNT, OUTPUT_COUNT } from '../sim/brain';
+
+function summary(s: Species): SpeciesSummary {
+  return { id: s.id, parentId: s.parentId, name: s.name, hue: s.hue, count: s.count, peak: s.peak, peakTick: s.peakTick,
+    founded: s.founded, extinct: s.extinct, role: s.role, traits: s.traits, deaths: s.deaths.slice(), totalBorn: s.totalBorn };
+}
+let lastSeries = 0;
+function sendSeries() {
+  if (!sim) return;
+  const st = sim.stats2;
+  const species: SpeciesSummary[] = [];
+  const inMuller = new Set<number>();
+  for (const m of st.muller) for (const [id] of m.counts) inMuller.add(id);
+  for (const s of sim.species.map.values()) if (s.count > 0 || s.established || inMuller.has(s.id)) species.push(summary(s));
+  post({ type: 'series', series: st.series as unknown as Record<string, number[]>, muller: st.muller, species });
+}
 
 let sim: Sim | null = null;
 let playing = false;
@@ -53,6 +70,15 @@ function sendInspect(id: number) {
       cells: o.cells.map((c) => ({ type: c.type, dx: c.dx, dy: c.dy, dir: c.dir })),
       genome: { reg: Object.fromEntries(LOCI.map((l, i) => [l.name, o.genome.reg[i]])), genes: o.genome.genes },
       diet: o.diet.slice(),
+      mateId: o.mateId, infection: o.infection, hasPacket: !!o.packet, role: roleOf(o.diet),
+      brain: o.brain ? {
+        neurons: o.brain.neurons, synapses: o.brain.synapses,
+        nodes: Array.from({ length: o.brain.nNodes }, (_, i) => i),
+        edges: Array.from(o.brain.from, (f, i) => [f, o.brain!.to[i], o.brain!.w[i]] as [number, number, number]),
+        values: Array.from(o.brain.cur),
+        outputs: Array.from({ length: OUTPUT_COUNT }, (_, k) => o.brain!.cur[INPUT_COUNT + k]),
+      } : null,
+      species: sim.species.map.get(o.speciesId) ? summary(sim.species.map.get(o.speciesId)!) : null,
     };
   } else selected = 0;
   post({ type: 'inspect', info });
@@ -74,6 +100,7 @@ function runSlice() {
   const frameEvery = speed === 0 ? 500 : 33;
   if (now - lastFrame > frameEvery) { lastFrame = now; sendFrame(); }
   if (now - lastStats > 250) { lastStats = now; sendStats(); }
+  if (now - lastSeries > 2000) { lastSeries = now; sendSeries(); }
   setTimeout(runSlice, playing && speed !== 0 ? Math.max(0, 16 - (performance.now() - start)) : playing ? 0 : 50);
 }
 
@@ -84,7 +111,7 @@ self.onmessage = (e: MessageEvent<Command>) => {
       const first = !sim;
       sim = new Sim(defaultConfig({ seed: c.seed, width: c.width, height: c.height, initialOrganisms: Math.round(c.width * c.height / 300) }));
       selected = 0; eventsSent = 0;
-      sendFrame(); sendStats();
+      sendFrame(); sendStats(); sendSeries();
       if (first) runSlice();
       break;
     }

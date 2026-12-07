@@ -6,6 +6,8 @@ import { Ledger } from './ledger';
 import { Cell, DeathCause, Diet, Organism } from './organism';
 import { Hasher, Rng } from './rng';
 import { World } from './world';
+import { SpeciesRegistry, SPECIES, ROLE_NAMES, roleOf } from './species';
+import { Stats } from './stats';
 import { feedAll, moveAll } from './animals';
 import { INPUT_COUNT, OUTPUT_COUNT, brainCost, compileBrain } from './brain';
 import { ScentField, emitScents, fillInputs, readOutputs } from './senses';
@@ -40,6 +42,10 @@ export class Sim {
   readonly world: World;
   readonly ledger = new Ledger();
   readonly scent: ScentField;
+  readonly species: SpeciesRegistry;
+  readonly stats2 = new Stats();
+  /** dominant role last census */
+  dominantRole = -1;
   tick = 0;
   orgs: (Organism | null)[] = [];
   freeSlots: number[] = [];
@@ -75,6 +81,7 @@ export class Sim {
     this.rngLife = new Rng(cfg.seed, 4);
     this.crown = new Uint8Array(this.world.N);
     this.scent = new ScentField(this.world.W, this.world.H);
+    this.species = new SpeciesRegistry(cfg.seed);
     this.world.generate(this.rngWorld);
     this.totalMatter = this.world.sumMatter();
     this.seed(cfg.initialOrganisms);
@@ -99,6 +106,7 @@ export class Sim {
   seed(n: number): void {
     const w = this.world;
     let placed = 0;
+    let sp: ReturnType<SpeciesRegistry['found']> | null = null;
     for (let attempt = 0; attempt < n * 50 && placed < n; attempt++) {
       const x = this.rngWorld.int(w.W), y = this.rngWorld.int(w.H);
       const i = w.idx(x, y);
@@ -113,8 +121,9 @@ export class Sim {
       if (!this.addCell(o, { type: CellType.Nucleus, dx: 0, dy: 0, dir: 0, hp: 0 }, true)) { w.nutrient[i] += got; continue; }
       this.addCell(o, { type: CellType.Photo, dx: 0, dy: -1, dir: 0, hp: 0 }, true);
       o.energy = this.ledger.inject(this.cfg.initialEnergy);
-      o.speciesId = o.id;
+      if (!sp) sp = this.species.found(o, this.tick);
       this.insert(o);
+      this.species.enter(o, sp, this.tick);
       placed++;
     }
     if (placed) this.log('seed', `Подсев: ${placed} одноклеточных`);
@@ -132,8 +141,8 @@ export class Sim {
     o.matter = w.drawNutrient(x, y, need);
     for (const c of layout) this.addCell(o, { ...c, hp: 0 }, true);
     o.energy = this.ledger.inject(energy);
-    o.speciesId = o.id;
     this.insert(o);
+    this.species.enter(o, this.species.found(o, this.tick), this.tick);
     if (o.energy > o.capacity) o.energy -= this.ledger.dissipate(o.energy - o.capacity, 'overflow');
     return o;
   }
@@ -227,7 +236,44 @@ export class Sim {
       this.seed(this.cfg.initialOrganisms);
     }
     this.tick++;
+    this.bookkeeping();
   }
+
+  private bookkeeping(): void {
+    const sp = this.species;
+    if (this.tick % 100 === 0) {
+      for (const s of sp.map.values()) {
+        if (!s.established && s.count >= SPECIES.established) {
+          s.established = true;
+          const parent = sp.map.get(s.parentId);
+          const traits = s.traits.length ? ` (новое: ${s.traits.join(', ')})` : '';
+          this.log('species', parent ? `Новый вид ${s.name} отделился от ${parent.name}${traits}` : `Вид ${s.name} основан`);
+        }
+      }
+    }
+    if (this.tick % SPECIES.refreshInterval === 0) sp.refresh(this.alive);
+    if (this.tick % this.stats2.interval === 0) {
+      sp.census(this.alive);
+      this.stats2.exchanges = this.exchanges - this.lastExchanges; this.lastExchanges = this.exchanges;
+      this.stats2.record(this);
+      this.stats2.compact();
+      // dominant role change
+      const roles = [0, 0, 0, 0, 0, 0, 0];
+      for (const o of this.alive) roles[roleOf(o.diet)]++;
+      let best = 0;
+      for (let r = 1; r < 6; r++) if (roles[r] > roles[best]) best = r;
+      if (best !== this.dominantRole && this.alive.length) {
+        if (this.dominantRole >= 0) this.log('role', `Доминирующая роль: ${ROLE_NAMES[best]}`);
+        this.dominantRole = best;
+      }
+      // first heterotroph roles
+      for (let r = 1; r < 6; r++) {
+        if (roles[r] >= 5 && !this.seenRoles.has(r)) { this.seenRoles.add(r); this.log('role', `Появились: ${ROLE_NAMES[r]} (${roles[r]})`); }
+      }
+    }
+  }
+  private lastExchanges = 0;
+  seenRoles = new Set<number>();
 
   private computeCrown(order: Organism[]): void {
     const cr = this.crown;
@@ -261,8 +307,9 @@ export class Sim {
         if (o.matter < matterCap) o.matter += this.uptake(c.wi!, b.photoUptake, o.rot);
       } else if (c.type === CellType.Nucleus && o.matter < matterCap) {
         o.matter += this.uptake(c.wi!, b.photoUptake, o.rot);
-      } else if (c.type === CellType.Root && o.matter < matterCap) {
-        o.matter += this.uptake(c.wi!, b.rootUptake, o.rot);
+      } else if (c.type === CellType.Root) {
+        if (o.matter < matterCap) o.matter += this.uptake(c.wi!, b.rootUptake, o.rot);
+        this.absorbOrganic(o, c.wi!);
       }
     }
     const inc = Math.floor(income);
@@ -322,6 +369,30 @@ export class Sim {
     const t = Math.min(rate, w.nutrient[best]);
     w.nutrient[best] -= t;
     return t;
+  }
+
+  /**
+   * Osmotrophy: a root absorbs dead organic matter (detritus, then meat) from its cell and 4 neighbours,
+   * with the energy it contains (docs/03 §3.2). The most primitive heterotrophy; no mouth needed.
+   */
+  private absorbOrganic(o: Organism, i: number): void {
+    const w = this.world, b = this.cfg.balance;
+    const nb = this.nb9(i);
+    let left = b.rootOrganic;
+    for (let j = 0; j < 5 && left > 0; j++) {
+      const n = j === 4 ? i : nb[NB_OF_DIR[(o.rot + j) & 3]];
+      for (const meat of [false, true]) {
+        const pool = meat ? w.meat : w.detritus, epool = meat ? w.meatEnergy : w.detritusEnergy;
+        const m = Math.min(left, pool[n]);
+        if (m <= 0) continue;
+        const e = Math.floor((epool[n] * m) / pool[n]);
+        pool[n] -= m; epool[n] -= e; left -= m;
+        const gain = Math.floor(e * b.eatEfficiency);
+        this.ledger.dissipate(e - gain, 'transfer');
+        o.energy += gain; o.matter += m;
+        o.diet[meat ? Diet.Meat : Diet.Detritus] += gain;
+      }
+    }
   }
 
   /** Remove the outermost non-nucleus cell. Returns false if only the nucleus is left. */
@@ -393,6 +464,9 @@ export class Sim {
     o.alive = false;
     releaseParasites(this, o);
     this.deaths++;
+    this.stats2.deaths++;
+    const ext = this.species.leave(o, cause, this.tick);
+    if (ext && ext.established) this.log('extinction', `Вымер вид ${ext.name}`);
     this.deathsByCause[cause]++;
     // distribute energy over cells by capacity
     const cap = o.capacity || 1;
@@ -500,8 +574,12 @@ export class Sim {
     child.speciesId = o.speciesId;
     this.addCell(child, { type: CellType.Nucleus, dx: 0, dy: 0, dir: 0, hp: 0 }, true);
     this.insert(child);
+    const ns = this.species.assign(child, o.speciesId, this.tick);
+    if (ns) ns.traits = ns.traits.filter((t) => !(this.species.map.get(ns.parentId)?.traits ?? []).includes(t));
     o.children++;
     this.births++;
+    this.stats2.births++;
+    if (mateId) this.stats2.recomb++;
   }
 
   private findBirthSpot(o: Organism): number {

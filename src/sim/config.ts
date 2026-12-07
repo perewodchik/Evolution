@@ -22,6 +22,9 @@ export interface WorldConfig {
   flat: boolean;
   /** fraction of cells that are walls */
   wallFraction: number;
+  /** fractions of dark (light ×0.1) and shallow (light ×1.2, poor soil) terrain */
+  darkFraction: number;
+  shallowFraction: number;
   /** initial organisms */
   initialOrganisms: number;
   initialEnergy: number;
@@ -52,7 +55,9 @@ export function defaultConfig(overrides: Partial<WorldConfig> = {}): WorldConfig
     lightUpdateInterval: 64,
     nutrientPerCell: 16,
     flat: false,
-    wallFraction: 0,
+    wallFraction: 0.03,
+    darkFraction: 0.12,
+    shallowFraction: 0.08,
     initialOrganisms: 200,
     initialEnergy: 600,
     reseed: true,

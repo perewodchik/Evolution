@@ -167,12 +167,21 @@ function renderInspector(info: OrganismInfo | null) {
     <div class="dim">вещество ${fmt(info.matter)}</div>${bar(info.matter, 60, '#9c6b3c')}
     <div class="dim">повреждения ${fmt(info.damage)}</div>${bar(info.damage, 60000, '#ff6b6b')}
     <div class="dim">содержание ${info.upkeep} eu/тик</div>
+    <div class="dim">роль: ${['растение', 'травоядный', 'хищник', 'падальщик', 'редуцент', 'миксотроф', '—'][info.role]} · инфекция ${info.infection} · пакет генов: ${info.hasPacket ? 'есть' : 'нет'}${info.mateId ? ` · второй родитель #${info.mateId}` : ''}</div>
+    <h3>Рацион (энергия)</h3>
+    <div class="kv">${['свет', 'живые растения', 'живые животные', 'мясо', 'детрит'].map((n, i) => `<span>${n}</span><span>${fmt(info.diet[i])}</span>`).join('')}</div>
+    ${info.species ? `<h3>Вид</h3><div><span class="sw" style="background:hsl(${info.species.hue},60%,52%)"></span><b>${info.species.name}</b></div>
+    <div class="kv"><span>особей</span><span>${info.species.count}</span><span>пик</span><span>${info.species.peak} (тик ${fmt(info.species.peakTick)})</span><span>основан</span><span>${fmt(info.species.founded)}</span><span>родилось</span><span>${fmt(info.species.totalBorn)}</span></div>
+    <div class="dim">${info.species.traits.join(', ') || 'без новых черт'}</div>
+    <div class="dim">причины гибели: ${['голод', 'старость', 'съеден', 'паразиты', 'катастрофа', 'ядро', 'случайность'].map((n, i) => info.species!.deaths[i] ? `${n} ${info.species!.deaths[i]}` : '').filter(Boolean).join(', ') || '—'}</div>` : ''}
+    ${info.brain ? `<h3>Мозг: ${info.brain.neurons} нейр., ${info.brain.synapses} синапсов</h3><svg id="brain-svg"></svg>` : '<h3>Мозга нет</h3>'}
     <h3>Регуляторные гены</h3>
     <div class="kv">${Object.entries(reg).map(([k, v]) => `<span>${k}</span><span>${Number.isInteger(v) ? v : v.toFixed(3)}</span>`).join('')}</div>
     <h3>Гены (${genes.length})</h3>
     <div class="genes">${genes.map((g) => g.kind === 0
       ? `<div class="${g.enabled ? '' : 'off'}">#${g.hid} ${g.src < 0 ? 'любая' : CELL_SPECS[g.src].name} d${g.dMin}–${g.dMax} ${dirs[g.dir]} ${CELL_SPECS[g.type].name}${g.mirror ? ' ⇋' : ''}</div>`
       : `<div class="${g.enabled ? '' : 'off'}">#${g.hid} нейр.</div>`).join('')}</div>`;
+  if (info.brain) drawBrain(info.brain);
   const bc = (document.getElementById('body') as HTMLCanvasElement).getContext('2d')!;
   const cell = 16;
   bc.fillStyle = '#0e1116'; bc.fillRect(0, 0, 160, 160);
@@ -189,3 +198,91 @@ function renderInspector(info: OrganismInfo | null) {
 
 resize();
 newWorld();
+
+// ------------------------------------------------------------------ stage 5: series, Muller, reports
+import { lineChart, mullerPlot, MullerSpecies } from './ui/charts';
+import type { SpeciesSummary } from './worker/protocol';
+
+const ROLE_NAMES = ['растения', 'травоядные', 'хищники', 'падальщики', 'редуценты', 'миксотрофы'];
+const ROLE_COLORS = ['#3ddc84', '#a3e635', '#ff4d4d', '#b45309', '#9c6b3c', '#4cc2ff'];
+let lastSeries: Extract<Message, { type: 'series' }> | null = null;
+const speciesById = new Map<number, SpeciesSummary>();
+
+worker.addEventListener('message', (e: MessageEvent<Message>) => {
+  if (e.data.type !== 'series') return;
+  lastSeries = e.data;
+  speciesById.clear();
+  for (const s of e.data.species) speciesById.set(s.id, s);
+  drawTimeline();
+  if (!$('reports').hidden) drawReports();
+});
+
+function drawTimeline() {
+  if (!lastSeries) return;
+  const map = new Map<number, MullerSpecies>();
+  for (const s of lastSeries.species) map.set(s.id, s);
+  mullerPlot($<HTMLCanvasElement>('timeline'), lastSeries.muller, map);
+  const living = lastSeries.species.filter((s) => s.count > 0).length;
+  $('tl-info').textContent = `живых видов ${living}, всего записано ${lastSeries.species.length}`;
+}
+
+function drawReports() {
+  if (!lastSeries) return;
+  const S = lastSeries.series, x = S.tick;
+  const c = (name: string) => document.querySelector(`canvas[data-chart="${name}"]`) as HTMLCanvasElement;
+  lineChart(c('roles'), x, ROLE_NAMES.map((n, r) => ({ name: n, color: ROLE_COLORS[r], values: S[`role${r}`] })), { stacked: true });
+  lineChart(c('diversity'), x, [{ name: 'видов', color: '#4cc2ff', values: S.species }, { name: 'Шеннон ×10', color: '#f2b84b', values: S.shannon.map((v) => v * 10) }]);
+  lineChart(c('complexity'), x, [{ name: 'ср. клеток', color: '#3ddc84', values: S.meanCells }, { name: 'макс. клеток', color: '#ffd23f', values: S.maxCells }, { name: 'ср. синапсов', color: '#b07cff', values: S.meanSynapses }, { name: 'длина генома', color: '#8b949e', values: S.genomeLength }]);
+  lineChart(c('organs'), x, [{ name: 'с мозгом', color: '#b07cff', values: S.brains }, { name: 'подвижные', color: '#56ccf2', values: S.movers }, { name: 'с глазами', color: '#ff8ad8', values: S.eyes }]);
+  lineChart(c('genes'), x, [
+    { name: 'mutationRate', color: '#ff6b6b', values: S.mutationRate }, { name: 'recombRate', color: '#4cc2ff', values: S.recombRate },
+    { name: 'donate', color: '#a3e635', values: S.donateRate }, { name: 'accept', color: '#2ec4b6', values: S.acceptRate },
+    { name: 'repair', color: '#ffd23f', values: S.repairInvestment }, { name: 'learn×10', color: '#b07cff', values: S.learnRate.map((v) => v * 10) },
+  ]);
+  lineChart(c('sex'), x, [{ name: 'доля рекомбинантных рождений', color: '#4cc2ff', values: S.recombFraction }, { name: 'доля заражённых', color: '#ff6b6b', values: S.infected }]);
+  lineChart(c('matter'), x, [
+    { name: 'тела', color: '#3ddc84', values: S.matterBody }, { name: 'свободное', color: '#ffd23f', values: S.matterFree },
+    { name: 'детрит+мясо', color: '#7a2e2e', values: S.matterDead }, { name: 'почва', color: '#4a3b2a', values: S.matterSoil },
+  ], { stacked: true });
+  lineChart(c('energy'), x, [{ name: 'свет поглощён', color: '#ffd23f', values: S.lightIn }, { name: 'рассеяно', color: '#ff6b6b', values: S.dissipated }]);
+  const rows = lastSeries.species.slice().sort((a, b) => (b.count - a.count) || (b.peak - a.peak)).slice(0, 40);
+  $('species-table').innerHTML = `<table><tr><th>вид</th><th>сейчас</th><th>пик</th><th>основан</th><th>вымер</th><th>роль</th><th>предок</th><th>новые черты</th></tr>${rows.map((s) =>
+    `<tr><td><span class="sw" style="background:hsl(${s.hue},60%,52%)"></span>${s.name}</td><td>${s.count}</td><td>${s.peak}</td><td>${s.founded}</td><td>${s.extinct || '—'}</td><td>${ROLE_NAMES[s.role] ?? '—'}</td><td>${speciesById.get(s.parentId)?.name ?? '—'}</td><td class="dim">${s.traits.join(', ')}</td></tr>`).join('')}</table>`;
+}
+
+const toggleReports = () => { const r = $('reports'); r.hidden = !r.hidden; if (!r.hidden) drawReports(); };
+$('reports-btn').onclick = toggleReports;
+$('reports-close').onclick = toggleReports;
+window.addEventListener('keydown', (e) => { if ((e.target as HTMLElement).tagName !== 'INPUT' && (e.key === 'r' || e.key === 'к')) toggleReports(); });
+window.addEventListener('resize', drawTimeline);
+
+import { INPUT_NAMES, OUTPUT_NAMES, INPUT_COUNT, OUTPUT_COUNT } from './sim/brain';
+function drawBrain(b: NonNullable<OrganismInfo['brain']>) {
+  const svg = document.getElementById('brain-svg');
+  if (!svg) return;
+  const used = new Set<number>();
+  for (const [f, t] of b.edges) { used.add(f); used.add(t); }
+  const inputs = [...used].filter((i) => i < INPUT_COUNT).sort((a, c) => a - c);
+  const outputs = [...used].filter((i) => i >= INPUT_COUNT && i < INPUT_COUNT + OUTPUT_COUNT).sort((a, c) => a - c);
+  const hidden = [...used].filter((i) => i >= INPUT_COUNT + OUTPUT_COUNT).sort((a, c) => a - c);
+  const W = 320, H = 220;
+  const pos = new Map<number, [number, number]>();
+  const col = (ids: number[], x: number) => ids.forEach((id, k) => pos.set(id, [x, ((k + 1) * H) / (ids.length + 1)]));
+  col(inputs, 60); col(hidden, 160); col(outputs, 260);
+  const val = (i: number) => b.values[i] ?? 0;
+  const color = (v: number) => (v >= 0 ? `rgba(76,194,255,${Math.min(1, 0.25 + Math.abs(v))})` : `rgba(255,107,107,${Math.min(1, 0.25 + Math.abs(v))})`);
+  let out = '';
+  for (const [f, t, w] of b.edges) {
+    const a = pos.get(f), c = pos.get(t);
+    if (!a || !c) continue;
+    out += `<line x1="${a[0]}" y1="${a[1]}" x2="${c[0]}" y2="${c[1]}" stroke="${w >= 0 ? '#4cc2ff' : '#ff6b6b'}" stroke-opacity="0.7" stroke-width="${Math.min(4, 0.5 + Math.abs(w))}"/>`;
+  }
+  for (const [id, [x, y]] of pos) {
+    const v = val(id);
+    out += `<circle cx="${x}" cy="${y}" r="5" fill="${color(v)}" stroke="#e6edf3" stroke-width="0.5"/>`;
+    const label = id < INPUT_COUNT ? INPUT_NAMES[id] : id < INPUT_COUNT + OUTPUT_COUNT ? OUTPUT_NAMES[id - INPUT_COUNT] : '';
+    if (label) out += `<text x="${id < INPUT_COUNT ? x - 8 : x + 8}" y="${y + 3}" font-size="9" fill="#8b949e" text-anchor="${id < INPUT_COUNT ? 'end' : 'start'}">${label}</text>`;
+  }
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = out;
+}

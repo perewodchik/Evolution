@@ -29,6 +29,7 @@
       <label>seed <input id="seed" type="number" value="1" /></label>
       <select id="size"><option value="128">128²</option><option value="256" selected>256²</option><option value="512">512²</option></select>
       <button id="new">Новый мир</button>
+      <button id="reports-btn" title="Отчёты (R)">📈 Отчёты</button>
     </div>
   </header>
   <main>
@@ -50,6 +51,24 @@
       <div id="inspector"><p class="dim">Кликните по организму</p></div>
     </aside>
   </main>
+  <footer id="timeline-wrap">
+    <div class="tl-head"><span>Виды во времени (Muller plot)</span><span class="dim" id="tl-info"></span></div>
+    <canvas id="timeline"></canvas>
+  </footer>
+  <div id="reports" hidden>
+    <div class="rep-head"><b>Отчёты</b><button id="reports-close">✕</button></div>
+    <div class="rep-grid">
+      <div class="card"><h4>Численность по ролям</h4><canvas data-chart="roles"></canvas></div>
+      <div class="card"><h4>Разнообразие</h4><canvas data-chart="diversity"></canvas></div>
+      <div class="card"><h4>Сложность</h4><canvas data-chart="complexity"></canvas></div>
+      <div class="card"><h4>Органы и мозг</h4><canvas data-chart="organs"></canvas></div>
+      <div class="card"><h4>Средние гены: эволюция эволюционируемости</h4><canvas data-chart="genes"></canvas></div>
+      <div class="card"><h4>Пол и паразиты</h4><canvas data-chart="sex"></canvas></div>
+      <div class="card"><h4>Вещество (сумма = константа)</h4><canvas data-chart="matter"></canvas></div>
+      <div class="card"><h4>Энергия за интервал</h4><canvas data-chart="energy"></canvas></div>
+      <div class="card wide"><h4>Виды</h4><div id="species-table"></div></div>
+    </div>
+  </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

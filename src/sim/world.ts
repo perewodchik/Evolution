@@ -71,6 +71,17 @@ export class World {
     }
     // distribute integer remainder deterministically
     for (let i = 0; assigned < total; i = (i + 7919) % this.N) { this.nutrient[i]++; assigned++; }
+    // biomes from terrain noise: rock < wall, dark band next, shallow at the top end (docs/02 §2.5)
+    for (let i = 0; i < this.N && !cfg.flat; i++) {
+      const v = terrNoise[i];
+      if (v >= cfg.wallFraction && v < cfg.wallFraction + cfg.darkFraction) this.terrain[i] = Terrain.Dark;
+      else if (v > 1 - cfg.shallowFraction) {
+        this.terrain[i] = Terrain.Shallow;
+        // shallow water: poor soil — move 70% of its nutrient to the nearest cell (conserved)
+        const mv = Math.floor(this.nutrient[i] * 0.7);
+        this.nutrient[i] -= mv; this.nutrient[(i + 1) % this.N] += mv;
+      }
+    }
     if (cfg.wallFraction > 0) {
       for (let i = 0; i < this.N; i++) {
         if (terrNoise[i] < cfg.wallFraction) {
