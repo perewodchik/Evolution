@@ -67,6 +67,8 @@ export interface GrowGene {
 export interface NeuronGene {
   kind: GeneKind.Neuron; hid: number; origin: number; enabled: boolean;
   bias: number; act: number;
+  /** neuromodulator (docs/06 §6.5): its output gates plasticity of the whole brain */
+  mod?: boolean;
 }
 
 export interface SynapseGene {
@@ -189,7 +191,8 @@ function mutateGeneParam(g: Gene, ctx: MutationContext) {
     if (rng.chance(0.15)) g.src = rng.chance(0.3) ? -1 : (rng.chance(0.3) ? CellType.Nucleus : ctx.cellTypes[rng.int(ctx.cellTypes.length)]);
   } else if (g.kind === GeneKind.Neuron) {
     if (rng.chance(0.8)) g.bias = clamp(g.bias + rng.gauss() * 0.3, -4, 4);
-    else g.act = rng.int(5);
+    else if (rng.chance(0.6)) g.act = rng.int(5);
+    else g.mod = !g.mod;
   } else {
     if (rng.chance(0.85)) g.weight = clamp(g.weight + rng.gauss() * 0.4, -4, 4);
     else g.plastic = clamp(g.plastic + rng.gauss() * 0.3, -1, 1);
@@ -297,7 +300,7 @@ function geneParamDiff(a: Gene, b: Gene): number {
     return Math.min(1, d / 2);
   }
   if (a.kind === GeneKind.Synapse && b.kind === GeneKind.Synapse) return Math.min(1, Math.abs(a.weight - b.weight) / 4);
-  if (a.kind === GeneKind.Neuron && b.kind === GeneKind.Neuron) return Math.min(1, Math.abs(a.bias - b.bias) / 4 + (a.act !== b.act ? 0.5 : 0));
+  if (a.kind === GeneKind.Neuron && b.kind === GeneKind.Neuron) return Math.min(1, Math.abs(a.bias - b.bias) / 4 + (a.act !== b.act ? 0.5 : 0) + (!a.mod !== !b.mod ? 0.5 : 0));
   return 1;
 }
 
@@ -360,7 +363,7 @@ export function hashGenome(g: Genome, h = new Hasher()): Hasher {
   for (const x of g.genes) {
     h.int(x.kind).int(x.hid).int(x.enabled ? 1 : 0);
     if (x.kind === GeneKind.Grow) h.int(x.src).int(x.dMin).int(x.dMax).int(x.aMin).int(x.aMax).int(x.lMin).int(x.lMax).int(x.ageMin).int(x.type).int(x.dir).int(x.orient).int(x.mirror ? 1 : 0);
-    else if (x.kind === GeneKind.Neuron) h.num(x.bias).int(x.act);
+    else if (x.kind === GeneKind.Neuron) h.num(x.bias).int(x.act).int(x.mod ? 1 : 0);
     else h.int(x.from).int(x.to).num(x.weight).num(x.plastic);
   }
   return h;

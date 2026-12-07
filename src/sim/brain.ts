@@ -51,6 +51,8 @@ export class Brain {
   readonly neurons: number;
   readonly plasticCount: number;
   readonly learnRate: number;
+  /** node indices of neuromodulator neurons; none → modulator = 1 */
+  readonly modulators: Int32Array;
   private sums: Float32Array;
 
   constructor(genome: Genome) {
@@ -62,6 +64,7 @@ export class Brain {
     this.bias = new Float32Array(this.nNodes);
     this.act = new Uint8Array(this.nNodes);
     neurons.forEach((n, i) => { this.bias[INPUT_COUNT + OUTPUT_COUNT + i] = n.bias; this.act[INPUT_COUNT + OUTPUT_COUNT + i] = n.act; });
+    this.modulators = Int32Array.from(neurons.flatMap((n, i) => (n.mod ? [INPUT_COUNT + OUTPUT_COUNT + i] : [])));
     const syn: SynapseGene[] = [];
     for (const g of genome.genes) {
       if (g.kind !== GeneKind.Synapse || !g.enabled) continue;
@@ -104,7 +107,9 @@ export class Brain {
     for (let i = INPUT_COUNT; i < this.nNodes; i++) cur[i] = activate(act[i], sums[i]);
     // plasticity (Hebbian), decays toward innate weight
     if (this.learnRate > 0 && this.plasticCount > 0) {
-      const lr = this.learnRate;
+      let mod = 1;
+      if (this.modulators.length) { mod = 0; for (const m of this.modulators) mod += cur[m]; mod /= this.modulators.length; }
+      const lr = this.learnRate * mod;
       for (let s = 0; s < from.length; s++) {
         const p = this.plastic[s];
         if (p === 0) continue;
