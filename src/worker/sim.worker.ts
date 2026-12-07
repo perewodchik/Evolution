@@ -4,6 +4,127 @@ import { LOCI } from '../sim/genome';
 import { ColorScheme, Overlay, renderWorld } from '../sim/render';
 import { Sim } from '../sim/sim';
 import type { Command, Message, OrganismInfo, SpeciesSummary, Speed } from './protocol';
+import { Snapshot, restoreSnapshot, snapshotFromJSON, snapshotToJSON, takeSnapshot } from '../sim/snapshot';
+import { cloneGenome, Genome } from '../sim/genome';
+import { DeathCause } from '../sim/organism';
+import { Terrain } from '../sim/world';
+
+// ---------------------------------------------------------------- snapshots (docs/12 §12.2)
+const SNAP_INTERVAL = 10000, SNAP_MAX = 30;
+let snapshots: Snapshot[] = [];
+function autoSnapshot() {
+  if (!sim || sim.tick % SNAP_INTERVAL !== 0) return;
+  if (snapshots.length && snapshots[snapshots.length - 1].tick >= sim.tick) {
+    // after a rewind, drop the abandoned future
+    snapshots = snapshots.filter((s) => s.tick < sim!.tick);
+  }
+  snapshots.push(takeSnapshot(sim));
+  if (snapshots.length > SNAP_MAX) {
+    // thin: drop every second snapshot in the older half
+    const half = Math.floor(snapshots.length / 2);
+    snapshots = snapshots.filter((_, i) => i >= half || i % 2 === 0);
+  }
+  post({ type: 'snapshots', ticks: snapshots.map((s) => s.tick) });
+}
+let clipboard: Genome | null = null;
+
+const PARAM_KEYS = ['seasonAmp', 'lightDrift', 'parasites', 'exchange', 'neural', 'reseed'] as const;
+const BAL_KEYS = ['photoMax', 'kMove', 'biteSize', 'eatEfficiency', 'agingRate', 'decayMatter'] as const;
+function sendParams() {
+  if (!sim) return;
+  const p: Record<string, number | boolean> = {};
+  for (const k of PARAM_KEYS) p[k] = (sim.cfg as unknown as Record<string, number | boolean>)[k];
+  for (const k of BAL_KEYS) p['balance.' + k] = (sim.cfg.balance as unknown as Record<string, number>)[k];
+  post({ type: 'params', params: p });
+}
+
+function applyTool(tool: string, x: number, y: number, r: number) {
+  if (!sim) return;
+  const w = sim.world;
+  const cells: number[] = [];
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) cells.push(w.idx(x + dx, y + dy));
+  switch (tool) {
+    case 'light': case 'shade':
+      for (const i of cells) w.lightBase[i] = Math.max(0, Math.min(65535, Math.round(w.lightBase[i] * (tool === 'light' ? 1.25 : 0.8))));
+      w.updateLight(sim.tick);
+      sim.log('intervention', `Кисть ${tool === 'light' ? 'света' : 'тени'} (${x}, ${y})`);
+      break;
+    case 'wall':
+      for (const i of cells) if (w.occ[i] === 0) {
+        // soil and dead matter move out of the rock (conserved): to the centre-most free neighbour
+        const j = w.idx(x + r + 1, y);
+        w.nutrient[j] += w.nutrient[i]; w.detritus[j] += w.detritus[i]; w.meat[j] += w.meat[i];
+        w.detritusEnergy[j] += w.detritusEnergy[i]; w.meatEnergy[j] += w.meatEnergy[i];
+        w.nutrient[i] = w.detritus[i] = w.meat[i] = w.detritusEnergy[i] = w.meatEnergy[i] = 0;
+        w.occ[i] = -1; w.terrain[i] = Terrain.Rock; w.light[i] = 0;
+      }
+      sim.log('intervention', `Стена (${x}, ${y})`);
+      break;
+    case 'food': {
+      // move soil nutrient into detritus here (conserved; no energy added)
+      for (const i of cells) { const m = w.drawNutrient(i % w.W, (i / w.W) | 0, 10); w.detritus[i] += m; }
+      sim.log('intervention', `Еда (${x}, ${y})`);
+      break;
+    }
+    case 'erase': {
+      let n = 0;
+      for (const i of cells) {
+        if (w.occ[i] === -1) { w.occ[i] = 0; w.terrain[i] = Terrain.Plain; }
+        const o = sim.findOrganismAt(i % w.W, (i / w.W) | 0);
+        if (o) { sim.kill(o, DeathCause.Catastrophe); n++; }
+      }
+      w.updateLight(sim.tick);
+      sim.alive = sim.alive.filter((o) => o.alive);
+      sim.log('intervention', `Ластик: убрано ${n} особей`);
+      break;
+    }
+    case 'pipette': {
+      const o = sim.findOrganismAt(x, y);
+      if (o) { clipboard = cloneGenome(o.genome); sim.log('intervention', `Пипетка: скопирован геном #${o.id}`); }
+      break;
+    }
+    case 'paste':
+      if (clipboard) {
+        const o = sim.spawn(cloneGenome(clipboard), x, y, 0, [{ type: 0, dx: 0, dy: 0, dir: 0 }], 600, 20);
+        if (o) sim.log('intervention', `Вставлен организм #${o.id}`, o.id);
+      }
+      break;
+  }
+  sendFrame(); sendStats();
+}
+
+function catastrophe(kind: string, x: number, y: number, r: number) {
+  if (!sim) return;
+  const w = sim.world;
+  const inArea = (o: { x: number; y: number }) => {
+    let dx = Math.abs(o.x - x), dy = Math.abs(o.y - y);
+    dx = Math.min(dx, w.W - dx); dy = Math.min(dy, w.H - dy);
+    return dx * dx + dy * dy <= r * r;
+  };
+  if (kind === 'plague') {
+    let n = 0;
+    for (const o of sim.alive) if (inArea(o) && sim.rngLife.chance(0.5)) { sim.kill(o, DeathCause.Catastrophe); n++; }
+    sim.alive = sim.alive.filter((o) => o.alive);
+    sim.log('catastrophe', `Мор: погибло ${n} особей`);
+  } else if (kind === 'epidemic') {
+    const hosts = sim.alive.filter(inArea);
+    for (let k = 0; k < 5 && hosts.length; k++) {
+      const h = hosts[sim.rngLife.int(hosts.length)];
+      const i = w.idx(h.x + 1, h.y);
+      w.parasiteKey[i] = (h.genome.lock ^ (1 << sim.rngLife.int(32))) >>> 0; w.parasites[i] = 200;
+    }
+    sim.log('catastrophe', 'Эпидемия: занесены паразиты');
+  } else {
+    const f = kind === 'eclipse' ? 0.1 : 3;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) {
+      const i = w.idx(x + dx, y + dy);
+      w.lightBase[i] = Math.min(65535, Math.round(w.lightBase[i] * f));
+    }
+    w.updateLight(sim.tick);
+    sim.log('catastrophe', kind === 'eclipse' ? 'Затмение (свет ×0,1)' : 'Вспышка (свет ×3)');
+  }
+  sendFrame(); sendStats();
+}
 import { roleOf, Species } from '../sim/species';
 import { INPUT_COUNT, OUTPUT_COUNT } from '../sim/brain';
 
@@ -28,6 +149,7 @@ let speed: Speed = 1;
 let scheme: ColorScheme = 'anatomy';
 let overlay: Overlay = 'none';
 let selected = 0;
+let running = false;
 let lastFrame = 0;
 let lastStats = 0;
 let eventsSent = 0;
@@ -94,6 +216,7 @@ function runSlice() {
     while (n < maxTicks && performance.now() - start < budget) {
       sim.step(); n++;
       tpsWindow.push(performance.now());
+      autoSnapshot();
     }
   }
   const now = performance.now();
@@ -108,11 +231,14 @@ self.onmessage = (e: MessageEvent<Command>) => {
   const c = e.data;
   switch (c.type) {
     case 'init': {
-      const first = !sim;
+      const first = !running;
       sim = new Sim(defaultConfig({ seed: c.seed, width: c.width, height: c.height, initialOrganisms: Math.round(c.width * c.height / 300) }));
-      selected = 0; eventsSent = 0;
+      selected = 0; eventsSent = 0; snapshots = [];
+      snapshots.push(takeSnapshot(sim));
+      post({ type: 'snapshots', ticks: [0] });
+      sendParams();
       sendFrame(); sendStats(); sendSeries();
-      if (first) runSlice();
+      if (first) { running = true; runSlice(); }
       break;
     }
     case 'play': playing = true; break;
@@ -128,5 +254,36 @@ self.onmessage = (e: MessageEvent<Command>) => {
       break;
     }
     case 'inspect': selected = c.id; sendInspect(c.id); break;
+    case 'restore': {
+      let best: Snapshot | null = null;
+      for (const sn of snapshots) if (sn.tick <= c.tick && (!best || sn.tick > best.tick)) best = sn;
+      if (best) { sim = restoreSnapshot(best); eventsSent = 0; sim.log('rewind', `Перемотка к тику ${best.tick}`); sendFrame(); sendStats(); sendSeries(); }
+      break;
+    }
+    case 'save': if (sim) post({ type: 'saved', text: snapshotToJSON(takeSnapshot(sim)), tick: sim.tick }); break;
+    case 'load': {
+      sim = restoreSnapshot(snapshotFromJSON(c.text));
+      snapshots = [takeSnapshot(sim)];
+      eventsSent = 0; selected = 0;
+      post({ type: 'snapshots', ticks: [sim.tick] });
+      sendFrame(); sendStats(); sendSeries(); sendParams();
+      if (!running) { running = true; runSlice(); }
+      break;
+    }
+    case 'param': {
+      if (!sim) break;
+      if (c.key.startsWith('balance.')) (sim.cfg.balance as unknown as Record<string, number>)[c.key.slice(8)] = c.value as number;
+      else (sim.cfg as unknown as Record<string, number | boolean>)[c.key] = c.value;
+      sim.log('param', `Параметр ${c.key} = ${c.value}`);
+      sendParams();
+      break;
+    }
+    case 'tool': applyTool(c.tool, c.x, c.y, c.r); break;
+    case 'catastrophe': catastrophe(c.kind, c.x, c.y, c.r); break;
+    case 'locate': {
+      const o = sim?.alive.find((x) => x.id === c.id);
+      if (o) post({ type: 'located', id: o.id, x: o.x, y: o.y });
+      break;
+    }
   }
 };

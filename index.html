@@ -30,6 +30,11 @@
       <select id="size"><option value="128">128²</option><option value="256" selected>256²</option><option value="512">512²</option></select>
       <button id="new">Новый мир</button>
       <button id="reports-btn" title="Отчёты (R)">📈 Отчёты</button>
+      <button id="save" title="Сохранить мир (Ctrl+S)">💾</button>
+      <button id="load" title="Загрузить мир (Ctrl+O)">📂</button>
+      <input type="file" id="file" accept=".evo,.json,.gz" hidden />
+      <button id="naturalist" title="Режим «натуралист» (N)">🔭</button>
+      <button id="aquarium" title="Режим «аквариум» (A)">🐟</button>
     </div>
   </header>
   <main>
@@ -40,6 +45,19 @@
       <div class="seg col" id="overlays">
         <button data-overlay="none" class="on">нет</button><button data-overlay="light">свет</button><button data-overlay="nutrient">почва</button><button data-overlay="dead">детрит / мясо</button>
       </div>
+      <h3>Инструменты</h3>
+      <div class="seg col" id="tools">
+        <button data-tool="select" class="on">✋ выбор</button><button data-tool="light">☀ кисть света</button><button data-tool="shade">☁ кисть тени</button>
+        <button data-tool="wall">▦ стена</button><button data-tool="food">🍂 еда (детрит из почвы)</button><button data-tool="erase">⌫ ластик</button>
+        <button data-tool="pipette">💧 пипетка</button><button data-tool="paste">⎘ вставить геном</button>
+      </div>
+      <label class="dim">радиус кисти <input id="radius" type="range" min="1" max="20" value="4" /></label>
+      <h3>Катастрофы (в центре вида)</h3>
+      <div class="seg col" id="catas">
+        <button data-cat="eclipse">🌑 затмение</button><button data-cat="flash">✴ вспышка</button><button data-cat="plague">☠ мор (50%)</button><button data-cat="epidemic">🦠 эпидемия</button>
+      </div>
+      <h3>Параметры мира</h3>
+      <div id="params"></div>
       <h3>Клетки</h3>
       <div id="legend"></div>
       <h3>Журнал</h3>

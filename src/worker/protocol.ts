@@ -11,7 +11,16 @@ export type Command =
   | { type: 'scheme'; scheme: ColorScheme }
   | { type: 'overlay'; overlay: Overlay }
   | { type: 'select'; x: number; y: number }
-  | { type: 'inspect'; id: number };
+  | { type: 'inspect'; id: number }
+  | { type: 'restore'; tick: number }
+  | { type: 'save' }
+  | { type: 'load'; text: string }
+  | { type: 'param'; key: string; value: number | boolean }
+  | { type: 'tool'; tool: Tool; x: number; y: number; r: number }
+  | { type: 'catastrophe'; kind: 'eclipse' | 'plague' | 'epidemic' | 'flash'; x: number; y: number; r: number }
+  | { type: 'locate'; id: number };
+
+export type Tool = 'select' | 'light' | 'shade' | 'wall' | 'food' | 'erase' | 'pipette' | 'paste';
 
 export interface OrganismInfo {
   id: number; parentId: number; generation: number; age: number;
@@ -31,6 +40,10 @@ export interface SpeciesSummary {
 }
 
 export type Message =
+  | { type: 'saved'; text: string; tick: number }
+  | { type: 'snapshots'; ticks: number[] }
+  | { type: 'located'; id: number; x: number; y: number }
+  | { type: 'params'; params: Record<string, number | boolean> }
   | { type: 'series'; series: Record<string, number[]>; muller: { tick: number; counts: [number, number][] }[]; species: SpeciesSummary[] }
   | { type: 'frame'; width: number; height: number; pixels: ArrayBuffer; tick: number }
   | { type: 'stats'; stats: TickStats; tps: number; matterOk: boolean; playing: boolean; reseeds: number }

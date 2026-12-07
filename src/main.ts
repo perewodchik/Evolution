@@ -2,6 +2,7 @@ import { CELL_SPECS } from './sim/cells';
 import type { Message, OrganismInfo } from './worker/protocol';
 import SimWorker from './worker/sim.worker.ts?worker';
 
+let currentTool: () => string = () => 'select';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const worker = new SimWorker();
 const send = (c: unknown) => worker.postMessage(c);
@@ -66,7 +67,7 @@ window.addEventListener('mousemove', (e) => {
   }
 });
 window.addEventListener('mouseup', (e) => {
-  if (drag && !drag.moved && e.target === canvas) {
+  if (drag && !drag.moved && e.target === canvas && currentTool() === 'select') {
     const r = canvas.getBoundingClientRect();
     const p = screenToWorld(e.clientX - r.left, e.clientY - r.top);
     send({ type: 'select', x: p.x, y: p.y });
@@ -286,3 +287,123 @@ function drawBrain(b: NonNullable<OrganismInfo['brain']>) {
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = out;
 }
+
+// ------------------------------------------------------------------ stage 6–7: tools, params, snapshots, modes
+let tool = 'select';
+function currentToolImpl() { return tool; }
+currentTool = currentToolImpl;
+let snapshotTicks: number[] = [0];
+segment('tools', 'data-tool', (v) => { tool = v; canvas.style.cursor = v === 'select' ? 'crosshair' : 'cell'; });
+const viewCenter = () => screenToWorld(canvas.getBoundingClientRect().width / 2, canvas.getBoundingClientRect().height / 2);
+$('catas').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  const c = viewCenter();
+  send({ type: 'catastrophe', kind: b.getAttribute('data-cat'), x: c.x, y: c.y, r: Math.round(Math.min(worldW, worldH) / 6) });
+}));
+
+// tools: intercept world clicks when a tool other than select is active
+canvas.addEventListener('mouseup', (e) => {
+  if (tool === 'select' || (drag && drag.moved)) return;
+  const r = canvas.getBoundingClientRect();
+  const p = screenToWorld(e.clientX - r.left, e.clientY - r.top);
+  send({ type: 'tool', tool, x: p.x, y: p.y, r: Number($<HTMLInputElement>('radius').value) });
+}, true);
+
+const PARAM_LABELS: Record<string, [string, number, number, number]> = {
+  seasonAmp: ['амплитуда сезонов', 0, 1, 0.05], lightDrift: ['дрейф света', 0, 40, 1],
+  'balance.photoMax': ['фотосинтез, eu/тик', 20, 200, 5], 'balance.kMove': ['цена движения', 0, 1, 0.05],
+  'balance.biteSize': ['укус, mu', 1, 20, 1], 'balance.eatEfficiency': ['КПД питания', 0.1, 1, 0.05],
+  'balance.agingRate': ['скорость старения', 0, 4, 0.1], 'balance.decayMatter': ['гниение', 20, 1000, 10],
+};
+const BOOL_LABELS: Record<string, string> = { parasites: 'паразиты', exchange: 'обмен генами', neural: 'мозг может возникать', reseed: 'подсев при вымирании' };
+function renderParams(p: Record<string, number | boolean>) {
+  const el = $('params');
+  el.innerHTML = Object.entries(PARAM_LABELS).map(([k, [label, mn, mx, st]]) =>
+    `<label>${label} <span><input type="range" data-param="${k}" min="${mn}" max="${mx}" step="${st}" value="${p[k]}"/> <b class="pv">${p[k]}</b></span></label>`).join('')
+    + Object.entries(BOOL_LABELS).map(([k, label]) => `<label>${label} <input type="checkbox" data-param="${k}" ${p[k] ? 'checked' : ''}/></label>`).join('');
+  el.querySelectorAll('input').forEach((inp) => inp.addEventListener('change', () => {
+    const i = inp as HTMLInputElement;
+    send({ type: 'param', key: i.dataset.param, value: i.type === 'checkbox' ? i.checked : Number(i.value) });
+  }));
+}
+
+// save / load (.evo = gzip JSON)
+async function gzip(text: string): Promise<Blob> {
+  const cs = new CompressionStream('gzip');
+  return new Response(new Blob([text]).stream().pipeThrough(cs)).blob();
+}
+async function gunzip(file: File): Promise<string> {
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return file.text();
+  return new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+$('save').onclick = () => send({ type: 'save' });
+$('load').onclick = () => $<HTMLInputElement>('file').click();
+$<HTMLInputElement>('file').onchange = async () => {
+  const f = $<HTMLInputElement>('file').files?.[0];
+  if (f) send({ type: 'load', text: await gunzip(f) });
+};
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 's') { e.preventDefault(); send({ type: 'save' }); }
+  if (e.ctrlKey && e.key === 'o') { e.preventDefault(); $<HTMLInputElement>('file').click(); }
+});
+
+// modes
+let naturalist = false;
+let lastFocus = 0;
+let lastEvents: { tick: number; text: string; orgId?: number }[] = [];
+$('naturalist').onclick = () => { naturalist = !naturalist; $('naturalist').classList.toggle('active', naturalist); };
+$('aquarium').onclick = () => { document.body.classList.toggle('aquarium'); resize(); };
+window.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  if (e.key === 'n' || e.key === 'т') $('naturalist').click();
+  if (e.key === 'a' || e.key === 'ф') $('aquarium').click();
+});
+setInterval(() => {
+  if (!naturalist) return;
+  const ev = [...lastEvents].reverse().find((x) => x.orgId && x.tick > lastFocus);
+  if (ev) { lastFocus = ev.tick; send({ type: 'locate', id: ev.orgId }); $('hint').textContent = ev.text; }
+}, 3000);
+
+// timeline: snapshot markers and click-to-rewind
+const tl = $<HTMLCanvasElement>('timeline');
+tl.addEventListener('click', (e) => {
+  if (!lastSeries) return;
+  const xs = lastSeries.series.tick;
+  if (!xs.length) return;
+  const r = tl.getBoundingClientRect();
+  const tick = xs[0] + ((e.clientX - r.left) / r.width) * (xs[xs.length - 1] - xs[0]);
+  send({ type: 'restore', tick: Math.round(tick) });
+});
+function drawSnapshotMarks() {
+  if (!lastSeries) return;
+  const xs = lastSeries.series.tick;
+  if (xs.length < 2) return;
+  const ctx = tl.getContext('2d')!;
+  const span = xs[xs.length - 1] - xs[0] || 1;
+  ctx.fillStyle = '#e6edf3';
+  for (const t of snapshotTicks) {
+    const x = ((t - xs[0]) / span) * tl.width;
+    ctx.beginPath(); ctx.moveTo(x, tl.height); ctx.lineTo(x - 4, tl.height - 7); ctx.lineTo(x + 4, tl.height - 7); ctx.fill();
+  }
+}
+
+worker.addEventListener('message', async (e: MessageEvent<Message>) => {
+  const m = e.data;
+  if (m.type === 'params') renderParams(m.params);
+  else if (m.type === 'snapshots') { snapshotTicks = m.ticks; drawSnapshotMarks(); }
+  else if (m.type === 'series') drawSnapshotMarks();
+  else if (m.type === 'events') lastEvents = m.events;
+  else if (m.type === 'saved') {
+    const blob = await gzip(m.text);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `evolution-t${m.tick}.evo`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } else if (m.type === 'located') {
+    zoom = 6 * devicePixelRatio;
+    panX = m.x - worldW / 2; panY = m.y - worldH / 2;
+    send({ type: 'inspect', id: m.id });
+    draw();
+  }
+});

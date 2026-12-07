@@ -54,7 +54,7 @@ const SYL_B = ['лоп', 'вей', 'рин', 'дас', 'мок', 'зул', 'те
 export class SpeciesRegistry {
   map = new Map<number, Species>();
   nextId = 1;
-  private rng: Rng;
+  rng: Rng;
 
   constructor(seed: number) { this.rng = new Rng(seed, 9); }
 

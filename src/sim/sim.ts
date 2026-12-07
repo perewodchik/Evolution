@@ -71,9 +71,9 @@ export class Sim {
   readonly rngLife: Rng;
 
   /** scratch: crown overlap counts per cell */
-  private crown: Uint8Array;
+  crown: Uint8Array;
 
-  constructor(readonly cfg: WorldConfig) {
+  constructor(readonly cfg: WorldConfig, init = true) {
     this.world = new World(cfg);
     this.rngWorld = new Rng(cfg.seed, 1);
     this.rngOrder = new Rng(cfg.seed, 2);
@@ -82,6 +82,7 @@ export class Sim {
     this.crown = new Uint8Array(this.world.N);
     this.scent = new ScentField(this.world.W, this.world.H);
     this.species = new SpeciesRegistry(cfg.seed);
+    if (!init) return;
     this.world.generate(this.rngWorld);
     this.totalMatter = this.world.sumMatter();
     this.seed(cfg.initialOrganisms);
@@ -272,7 +273,7 @@ export class Sim {
       }
     }
   }
-  private lastExchanges = 0;
+  lastExchanges = 0;
   seenRoles = new Set<number>();
 
   private computeCrown(order: Organism[]): void {
