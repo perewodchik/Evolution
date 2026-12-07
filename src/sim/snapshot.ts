@@ -82,6 +82,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   const w = sim.world as unknown as Record<string, Arr | number>;
   for (const k of WORLD_ARRAYS) (w[k] as Arr).set(snap.world[k] as Arr);
   sim.world.ox = snap.world.ox as number; sim.world.oy = snap.world.oy as number;
+  sim.world.freeParasites = sim.world.parasites.reduce((n, v) => n + (v > 0 ? 1 : 0), 0);
   snap.scent.forEach((a, k) => sim.scent.c[k].set(a));
   sim.orgs = new Array(snap.slots).fill(null);
   for (const s of snap.organisms) {

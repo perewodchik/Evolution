@@ -41,7 +41,25 @@ export class World {
     this.meatEnergy = new Int32Array(this.N);
     this.parasites = new Uint16Array(this.N);
     this.parasiteKey = new Uint32Array(this.N);
+    // 4-neighbour table in DIR order (up, right, down, left) on the torus
+    this.nb4 = new Int32Array(this.N * 4);
+    for (let y = 0; y < this.H; y++) for (let x = 0; x < this.W; x++) {
+      const i = (y * this.W + x) * 4;
+      this.nb4[i] = this.idx(x, y - 1); this.nb4[i + 1] = this.idx(x + 1, y);
+      this.nb4[i + 2] = this.idx(x, y + 1); this.nb4[i + 3] = this.idx(x - 1, y);
+    }
+    this.nb9 = new Int32Array(this.N * 9);
+    for (let y = 0; y < this.H; y++) for (let x = 0; x < this.W; x++) {
+      const i = (y * this.W + x) * 9;
+      for (let k = 0; k < 9; k++) this.nb9[i + k] = this.idx(x + (k % 3) - 1, y + Math.floor(k / 3) - 1);
+    }
   }
+  /** 3×3 neighbourhood table: nb9[i*9+k], row-major from top-left, k=4 is the cell itself */
+  readonly nb9: Int32Array;
+  /** neighbour table: nb4[i*4+k] is the cell next to i in direction k */
+  readonly nb4: Int32Array;
+  /** cells holding free parasites (upper bound; recounted by parasitesDecay) */
+  freeParasites = 0;
 
   idx(x: number, y: number): number {
     const W = this.W, H = this.H;

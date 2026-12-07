@@ -37,13 +37,13 @@ export function exchangeGenes(sim: Sim, order: Organism[]): void {
     if (!a.alive) continue;
     const donate = a.genome.reg[LOCUS.donateRate];
     if (donate <= 0) continue;
-    const seen = new Set<number>();
+    const seen: number[] = [];
     for (const c of a.cells) {
+      const base = c.wi! * 4;
       for (let k = 0; k < 4; k++) {
-        const j = w.idx(a.wx(c.dx, c.dy) + DIR_DX[k], a.wy(c.dx, c.dy) + DIR_DY[k]);
-        const v = w.occ[j];
-        if (v <= 0 || v === a.slot + 1 || seen.has(v)) continue;
-        seen.add(v);
+        const v = w.occ[w.nb4[base + k]];
+        if (v <= 0 || v === a.slot + 1 || seen.includes(v)) continue;
+        seen.push(v);
         const b = sim.orgs[v - 1];
         if (!b || !b.alive) continue;
         const accept = b.genome.reg[LOCUS.acceptRate];
@@ -105,26 +105,10 @@ export function parasitesStep(sim: Sim, order: Organism[]): void {
     const key = (h.genome.lock ^ (1 << rng.int(32)) ^ (1 << rng.int(32))) >>> 0;
     const i = w.idx(h.x, h.y);
     w.parasiteKey[i] = key; w.parasites[i] = Math.min(PARASITE.cap, w.parasites[i] + 50);
+    w.freeParasites++;
   }
   for (const o of order) {
-    if (!o.alive) continue;
-    // infection from the environment around the nucleus and the body
-    if (o.infection === 0) {
-      for (const c of o.cells) {
-        const i = c.wi!;
-        for (let k = 0; k < 5; k++) {
-          const j = k === 4 ? i : w.idx(o.wx(c.dx, c.dy) + DIR_DX[k], o.wy(c.dx, c.dy) + DIR_DY[k]);
-          const n = w.parasites[j];
-          if (n === 0) continue;
-          const m = matchBits(w.parasiteKey[j], o.genome.lock);
-          if (m < PARASITE.minMatch) continue;
-          const p = PARASITE.infectRate * ((m - PARASITE.minMatch + 1) / (33 - PARASITE.minMatch));
-          if (rng.chance(p)) { o.infection = n; o.infKey = w.parasiteKey[j]; w.parasites[j] = 0; break; }
-        }
-        if (o.infection) break;
-      }
-      continue;
-    }
+    if (!o.alive || o.infection === 0) continue;
     // growth, clearance by repair, drain
     const repair = o.genome.reg[LOCUS.repairInvestment];
     o.infection = Math.min(10000, o.infection + Math.ceil(o.infection * PARASITE.growth) - Math.floor(repair * 3));
@@ -141,17 +125,45 @@ export function parasitesStep(sim: Sim, order: Organism[]): void {
         if (rng.chance(PARASITE.keyMutation)) key = (key ^ (1 << rng.int(32))) >>> 0;
         if (w.parasites[j] === 0 || rng.chance(0.5)) w.parasiteKey[j] = key;
         w.parasites[j] = Math.min(PARASITE.cap, w.parasites[j] + shed);
+        w.freeParasites++;
         o.infection -= shed;
       }
     }
     if (o.energy <= 0 && o.infection > 0) sim.kill(o, DeathCause.Parasite);
   }
+  infect(sim);
+}
+
+/**
+ * New infections: free parasites in a cell attack an uninfected organism occupying that cell or a neighbour.
+ * Iterates over the (few) cells holding parasites rather than over all organism cells.
+ */
+function infect(sim: Sim): void {
+  const w = sim.world, rng = sim.rngLife, P = w.parasites;
+  if (w.freeParasites === 0) return;
+  for (let j = 0; j < P.length; j++) {
+    const n = P[j];
+    if (n === 0) continue;
+    for (let k = 0; k < 5; k++) {
+      const v = w.occ[k === 4 ? j : w.nb4[j * 4 + k]];
+      if (v <= 0) continue;
+      const o = sim.orgs[v - 1];
+      if (!o || !o.alive || o.infection !== 0) continue;
+      const m = matchBits(w.parasiteKey[j], o.genome.lock);
+      if (m < PARASITE.minMatch) continue;
+      const p = PARASITE.infectRate * ((m - PARASITE.minMatch + 1) / (33 - PARASITE.minMatch));
+      if (rng.chance(p)) { o.infection = n; o.infKey = w.parasiteKey[j]; P[j] = 0; break; }
+    }
+  }
 }
 
 /** Free parasites die without hosts. */
 export function parasitesDecay(sim: Sim): void {
-  const p = sim.world.parasites;
-  for (let i = 0; i < p.length; i++) if (p[i] > 0) p[i] = Math.floor(p[i] * 0.9);
+  const w = sim.world, p = w.parasites;
+  if (w.freeParasites === 0) return;
+  let n = 0;
+  for (let i = 0; i < p.length; i++) if (p[i] > 0) { p[i] = Math.floor(p[i] * 0.9); if (p[i] > 0) n++; }
+  w.freeParasites = n;
 }
 
 /** Release parasites of a dead host around it. */
@@ -163,6 +175,7 @@ export function releaseParasites(sim: Sim, o: Organism): void {
     if (w.occ[j] === -1) continue;
     w.parasiteKey[j] = o.infKey;
     w.parasites[j] = Math.min(PARASITE.cap, w.parasites[j] + Math.ceil(o.infection / 4));
+    w.freeParasites++;
   }
   o.infection = 0;
 }

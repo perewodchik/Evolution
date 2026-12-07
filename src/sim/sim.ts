@@ -289,8 +289,8 @@ export class Sim {
     for (const o of order) {
       for (const c of o.cells) {
         if (c.type !== CellType.Photo) continue;
-        const nb = this.nb9(c.wi!);
-        for (let k = 0; k < 9; k++) { const j = nb[k]; if (cr[j] < 255) cr[j]++; }
+        const nb = this.world.nb9, base = c.wi! * 9;
+        for (let k = 0; k < 9; k++) { const j = nb[base + k]; if (cr[j] < 255) cr[j]++; }
       }
     }
   }
@@ -305,10 +305,10 @@ export class Sim {
     for (const c of o.cells) {
       if (c.defect) continue;
       if (c.type === CellType.Photo) {
-        const nb = this.nb9(c.wi!);
+        const nb = w.nb9, base = c.wi! * 9;
         let e = 0;
         for (let k = 0; k < 9; k++) {
-          const j = nb[k];
+          const j = nb[base + k];
           e += (w.light[j] * (k === 4 ? center : side)) / cr[j];
         }
         income += (e / 65535) * b.photoMax;
@@ -350,28 +350,16 @@ export class Sim {
     if (this.rngLife.chance(p)) this.kill(o, r > 0.5 ? DeathCause.Aging : DeathCause.Background);
   }
 
-  private nbBuf = new Int32Array(9);
-  /** 3×3 neighbourhood of a world index (row-major, centre = 4), torus-wrapped. Reuses a buffer. */
-  nb9(i: number): Int32Array {
-    const W = this.world.W, H = this.world.H, x = i % W, y = (i - x) / W;
-    const xl = x === 0 ? W - 1 : x - 1, xr = x === W - 1 ? 0 : x + 1;
-    const yu = y === 0 ? H - 1 : y - 1, yd = y === H - 1 ? 0 : y + 1;
-    const b = this.nbBuf;
-    b[0] = yu * W + xl; b[1] = yu * W + x; b[2] = yu * W + xr;
-    b[3] = y * W + xl; b[4] = i; b[5] = y * W + xr;
-    b[6] = yd * W + xl; b[7] = yd * W + x; b[8] = yd * W + xr;
-    return b;
-  }
+  /** 3×3 neighbourhood of a world index (row-major, centre = 4), torus-wrapped (a view into world.nb9). */
+  nb9(i: number): Int32Array { return this.world.nb9.subarray(i * 9, i * 9 + 9); }
 
-  /** Take up to `rate` nutrient from the richest of the cell and its 4 neighbours. */
   /** Take up to `rate` nutrient from the richest of the cell and its 4 neighbours (ties: body-relative order, A3). */
   private uptake(i: number, rate: number, rot: number): number {
-    const w = this.world;
-    const nb = this.nb9(i);
+    const w = this.world, nb = w.nb9, base = i * 9;
     let best = i;
     for (let j = 0; j < 4; j++) {
       const k = (rot + j) & 3;
-      const n = nb[NB_OF_DIR[k]];
+      const n = nb[base + NB_OF_DIR[k]];
       if (w.nutrient[n] > w.nutrient[best]) best = n;
     }
     const t = Math.min(rate, w.nutrient[best]);
@@ -385,11 +373,12 @@ export class Sim {
    */
   private absorbOrganic(o: Organism, i: number): void {
     const w = this.world, b = this.cfg.balance;
-    const nb = this.nb9(i);
+    const nb = w.nb9, base = i * 9;
     let left = b.rootOrganic;
     for (let j = 0; j < 5 && left > 0; j++) {
-      const n = j === 4 ? i : nb[NB_OF_DIR[(o.rot + j) & 3]];
-      for (const meat of [false, true]) {
+      const n = j === 4 ? i : nb[base + NB_OF_DIR[(o.rot + j) & 3]];
+      for (let mi = 0; mi < 2; mi++) {
+        const meat = mi === 1;
         const pool = meat ? w.meat : w.detritus, epool = meat ? w.meatEnergy : w.detritusEnergy;
         const m = Math.min(left, pool[n]);
         if (m <= 0) continue;

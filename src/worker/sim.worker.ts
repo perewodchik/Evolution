@@ -111,7 +111,7 @@ function catastrophe(kind: string, x: number, y: number, r: number) {
     for (let k = 0; k < 5 && hosts.length; k++) {
       const h = hosts[sim.rngLife.int(hosts.length)];
       const i = w.idx(h.x + 1, h.y);
-      w.parasiteKey[i] = (h.genome.lock ^ (1 << sim.rngLife.int(32))) >>> 0; w.parasites[i] = 200;
+      w.parasiteKey[i] = (h.genome.lock ^ (1 << sim.rngLife.int(32))) >>> 0; w.parasites[i] = 200;  w.freeParasites++;
     }
     sim.log('catastrophe', 'Эпидемия: занесены паразиты');
   } else {
