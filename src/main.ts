@@ -350,7 +350,7 @@ window.addEventListener('keydown', (e) => {
 // modes
 let naturalist = false;
 let lastFocus = 0;
-let lastEvents: { tick: number; text: string; orgId?: number }[] = [];
+let lastEvents: { tick: number; text: string; kind?: string; orgId?: number }[] = [];
 $('naturalist').onclick = () => { naturalist = !naturalist; $('naturalist').classList.toggle('active', naturalist); };
 $('aquarium').onclick = () => { document.body.classList.toggle('aquarium'); resize(); };
 window.addEventListener('keydown', (e) => {
@@ -407,3 +407,106 @@ worker.addEventListener('message', async (e: MessageEvent<Message>) => {
     draw();
   }
 });
+
+// ------------------------------------------------------------------ stage 8: openness, epochs, phylogeny, export
+interface Epoch { start: number; end: number; name: string; trigger: string; milestones: string[] }
+const EPOCH_KINDS: Record<string, (t: string) => string> = {
+  role: (t) => t.includes('Доминирующая') ? `Эпоха: ${t.split(': ')[1]}` : `Появление: ${t.split(': ')[1]?.split(' (')[0] ?? ''}`,
+  'mass-extinction': () => 'После массового вымирания',
+  sex: () => 'Эра пола',
+  catastrophe: (t) => `После катастрофы (${t.split(' ')[0].toLowerCase()})`,
+  stagnation: () => 'Застой',
+};
+function computeEpochs(): Epoch[] {
+  // major events open an epoch; first organs are milestones inside the current one
+  const now = lastSeries?.series.tick.at(-1) ?? 0;
+  const out: Epoch[] = [{ start: 0, end: now, name: 'Эпоха первых клеток', trigger: 'старт', milestones: [] }];
+  for (const e of lastEvents) {
+    const k = (e as { kind?: string }).kind ?? '';
+    if (k === 'first-organ') { out[out.length - 1].milestones.push(`${e.tick}: ${e.text.match(/«(.+)»/)?.[1] ?? e.text}`); continue; }
+    if (!EPOCH_KINDS[k]) continue;
+    out[out.length - 1].end = e.tick;
+    out.push({ start: e.tick, end: now, name: EPOCH_KINDS[k](e.text), trigger: e.text, milestones: [] });
+  }
+  return out;
+}
+
+function drawPhylo() {
+  if (!lastSeries) return;
+  const svg = $('phylo') as unknown as SVGSVGElement;
+  const now = lastSeries.series.tick.at(-1) ?? 1;
+  const sp = lastSeries.species.filter((s) => s.peak >= 5 || s.count > 0);
+  const ids = new Set(sp.map((s) => s.id));
+  const kids = new Map<number, SpeciesSummary[]>();
+  for (const s of sp) {
+    const p = ids.has(s.parentId) ? s.parentId : 0;
+    if (!kids.has(p)) kids.set(p, []);
+    kids.get(p)!.push(s);
+  }
+  const order: SpeciesSummary[] = [];
+  const visit = (id: number) => { for (const c of (kids.get(id) ?? []).sort((a, b) => a.founded - b.founded)) { order.push(c); visit(c.id); } };
+  visit(0);
+  const W = 1000, rowH = Math.max(4, Math.min(16, 340 / Math.max(1, order.length)));
+  const H = Math.max(60, order.length * rowH + 20);
+  const X = (t: number) => 40 + ((W - 60) * t) / Math.max(1, now);
+  const y = new Map(order.map((s, i) => [s.id, 10 + i * rowH + rowH / 2]));
+  let out = '';
+  for (const s of order) {
+    const yy = y.get(s.id)!, x0 = X(s.founded), x1 = X(s.extinct || now);
+    const py = y.get(s.parentId);
+    if (py !== undefined) out += `<line x1="${x0}" y1="${py}" x2="${x0}" y2="${yy}" stroke="#2b3440"/>`;
+    const th = Math.max(1, Math.min(rowH - 1, Math.log2(1 + s.peak)));
+    out += `<line x1="${x0}" y1="${yy}" x2="${x1}" y2="${yy}" stroke="hsl(${s.hue},60%,52%)" stroke-width="${th}" stroke-opacity="${s.extinct ? 0.5 : 1}"><title>${s.name}: пик ${s.peak}, ${s.founded}–${s.extinct || 'жив'} · ${ROLE_NAMES[s.role] ?? ''} ${s.traits.join(', ')}</title></line>`;
+    if (rowH >= 9) out += `<text x="${x1 + 3}" y="${yy + 3}" font-size="9" fill="#8b949e">${s.name}</text>`;
+  }
+  out += `<text x="40" y="${H - 2}" font-size="10" fill="#8b949e">0</text><text x="${W - 60}" y="${H - 2}" font-size="10" fill="#8b949e">${now}</text>`;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = out;
+}
+
+function drawStage8() {
+  if (!lastSeries) return;
+  const S = lastSeries.series;
+  lineChart(document.querySelector('canvas[data-chart="open"]') as HTMLCanvasElement, S.tick, [
+    { name: 'новизна', color: '#f2b84b', values: S.novelty }, { name: 'устойчивые гены', color: '#4cc2ff', values: S.persistentGenes }, { name: 'ролей ×10', color: '#3ddc84', values: S.ecology.map((v) => v * 10) },
+  ]);
+  $('epochs').innerHTML = computeEpochs().map((e) => `<div><b>${e.start}–${e.end}</b> ${e.name}${e.milestones.length ? `<br><small>органы: ${e.milestones.join(', ')}</small>` : ''}</div>`).join('');
+  drawPhylo();
+}
+worker.addEventListener('message', (e: MessageEvent<Message>) => { if (e.data.type === 'series' && !$('reports').hidden) drawStage8(); });
+$('reports-btn').addEventListener('click', () => setTimeout(drawStage8, 0));
+
+function download(name: string, text: string, mime: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+function reportMarkdown(): string {
+  if (!lastSeries) return '';
+  const S = lastSeries.series, i = S.tick.length - 1;
+  const top = lastSeries.species.slice().sort((a, b) => b.peak - a.peak).slice(0, 20);
+  return `# Отчёт прогона\n\nТик ${S.tick[i]} · особей ${S.population[i]} · видов ${S.species[i]} · Шеннон ${S.shannon[i]?.toFixed(2)}\n\n` +
+    `## Эпохи\n\n${computeEpochs().map((e) => `- **${e.start}–${e.end}** ${e.name}${e.milestones.length ? ` (новые органы: ${e.milestones.join(', ')})` : ''}`).join('\n')}\n\n` +
+    `## Ключевые показатели (сейчас)\n\n| показатель | значение |\n|---|---|\n` +
+    ['meanCells', 'maxCells', 'meanSynapses', 'brains', 'movers', 'eyes', 'mutationRate', 'recombRate', 'recombFraction', 'infected', 'novelty', 'persistentGenes', 'ecology']
+      .map((k) => `| ${k} | ${Number(S[k][i] ?? 0).toFixed(3)} |`).join('\n') +
+    `\n\n## Роли\n\n${ROLE_NAMES.map((n, r) => `- ${n}: ${S['role' + r][i]}`).join('\n')}\n\n` +
+    `## Крупнейшие виды\n\n| вид | пик | основан | вымер | роль | предок | новые черты |\n|---|---|---|---|---|---|---|\n` +
+    top.map((s) => `| ${s.name} | ${s.peak} | ${s.founded} | ${s.extinct || '—'} | ${ROLE_NAMES[s.role] ?? '—'} | ${speciesById.get(s.parentId)?.name ?? '—'} | ${s.traits.join(', ')} |`).join('\n') +
+    `\n\n## Журнал событий\n\n${lastEvents.map((e) => `- ${e.tick}: ${e.text}`).join('\n')}\n`;
+}
+$('exp-md').onclick = () => download('evolution-report.md', reportMarkdown(), 'text/markdown');
+$('exp-html').onclick = () => {
+  const md = reportMarkdown();
+  const html = md.split('\n').map((l) => l.startsWith('# ') ? `<h1>${l.slice(2)}</h1>` : l.startsWith('## ') ? `<h2>${l.slice(3)}</h2>` : l.startsWith('- ') ? `<li>${l.slice(2).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</li>`
+    : l.startsWith('|') ? (l.includes('---') ? '' : `<tr>${l.split('|').slice(1, -1).map((c) => `<td>${c.trim()}</td>`).join('')}</tr>`) : l ? `<p>${l}</p>` : '').join('\n');
+  download('evolution-report.html', `<!doctype html><meta charset="utf-8"><title>Отчёт прогона</title><style>body{font-family:system-ui;background:#0e1116;color:#e6edf3;max-width:900px;margin:auto;padding:20px}td{border-bottom:1px solid #2b3440;padding:3px 8px}</style><table>${html}</table>`.replace('<table><h1>', '<h1>'), 'text/html');
+};
+$('exp-csv').onclick = () => {
+  if (!lastSeries) return;
+  const keys = Object.keys(lastSeries.series);
+  const n = lastSeries.series.tick.length;
+  const rows = [keys.join(',')];
+  for (let i = 0; i < n; i++) rows.push(keys.map((k) => lastSeries!.series[k][i]).join(','));
+  download('evolution-series.csv', rows.join('\n'), 'text/csv');
+};

@@ -9,7 +9,8 @@
     "test": "vitest run",
     "test:slow": "SLOW=1 vitest run",
     "sim": "tsx scripts/sim.ts",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "experiment": "tsx scripts/experiment.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

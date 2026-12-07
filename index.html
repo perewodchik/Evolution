@@ -74,7 +74,7 @@
     <canvas id="timeline"></canvas>
   </footer>
   <div id="reports" hidden>
-    <div class="rep-head"><b>Отчёты</b><button id="reports-close">✕</button></div>
+    <div class="rep-head"><b>Отчёты</b><span><button id="exp-md">⬇ Markdown</button> <button id="exp-html">⬇ HTML</button> <button id="exp-csv">⬇ CSV рядов</button> <button id="reports-close">✕</button></span></div>
     <div class="rep-grid">
       <div class="card"><h4>Численность по ролям</h4><canvas data-chart="roles"></canvas></div>
       <div class="card"><h4>Разнообразие</h4><canvas data-chart="diversity"></canvas></div>
@@ -84,6 +84,9 @@
       <div class="card"><h4>Пол и паразиты</h4><canvas data-chart="sex"></canvas></div>
       <div class="card"><h4>Вещество (сумма = константа)</h4><canvas data-chart="matter"></canvas></div>
       <div class="card"><h4>Энергия за интервал</h4><canvas data-chart="energy"></canvas></div>
+      <div class="card"><h4>Открытость эволюции (новизна, устойчивые адаптации, экологические роли)</h4><canvas data-chart="open"></canvas></div>
+      <div class="card"><h4>Эпохи</h4><div id="epochs"></div></div>
+      <div class="card wide"><h4>Филогенетическое дерево (ось — время, толщина — пик численности)</h4><svg id="phylo"></svg></div>
       <div class="card wide"><h4>Виды</h4><div id="species-table"></div></div>
     </div>
   </div>

@@ -12,6 +12,7 @@ export const SERIES_KEYS = [
   'recombFraction', 'exchanges', 'infected', 'births', 'deaths',
   'matterBody', 'matterFree', 'matterDead', 'matterSoil',
   'lightIn', 'dissipated',
+  'novelty', 'persistentGenes', 'ecology',
 ] as const;
 export type SeriesKey = (typeof SERIES_KEYS)[number];
 
@@ -24,6 +25,12 @@ export class Stats {
   births = 0; deaths = 0; recomb = 0; exchanges = 0; lightIn = 0; dissipated = 0;
   private lastDissipated = 0;
   private lastLight = 0;
+  /** phenotype hashes ever seen with ≥2 carriers (novelty, docs/08 §8.4) */
+  seenPhenotypes = new Set<number>();
+  /** gene hid → consecutive samples carried by ≥5% of population */
+  geneStreak = new Map<number, number>();
+  /** samples in a row with zero novelty */
+  stagnant = 0;
 
   record(sim: Sim): void {
     const alive = sim.alive;
@@ -68,6 +75,30 @@ export class Stats {
     const light = sim.ledger.lightIn, diss = sim.ledger.totalDissipated();
     push('lightIn', light - this.lastLight); push('dissipated', diss - this.lastDissipated);
     this.lastLight = light; this.lastDissipated = diss;
+    // novelty: phenotypes (body layout + connected outputs) never seen before, with ≥2 carriers
+    const ph = new Map<number, number>();
+    for (const o of alive) {
+      let h = 0x811c9dc5;
+      const cs = o.cells.map((c) => (c.type << 16) ^ ((c.dx + 64) << 8) ^ (c.dy + 64) ^ (c.dir << 20)).sort((a, b) => a - b);
+      for (const v of cs) h = Math.imul(h ^ v, 0x01000193);
+      if (o.brain) for (let k = 0; k < o.brain.connected.length; k++) if (o.brain.connected[k]) h = Math.imul(h ^ (1000 + k), 0x01000193);
+      ph.set(h >>> 0, (ph.get(h >>> 0) ?? 0) + 1);
+    }
+    let novelty = 0;
+    for (const [h, c] of ph) if (c >= 2 && !this.seenPhenotypes.has(h)) { this.seenPhenotypes.add(h); novelty++; }
+    if (this.seenPhenotypes.size > 500000) this.seenPhenotypes.clear();
+    this.stagnant = novelty === 0 ? this.stagnant + 1 : 0;
+    // persistent adaptations: genes carried by ≥5% for ≥10 consecutive samples
+    const carriers = new Map<number, number>();
+    for (const o of alive) for (const g of o.genome.genes) if (g.enabled) carriers.set(g.hid, (carriers.get(g.hid) ?? 0) + 1);
+    const thr = Math.max(2, n * 0.05);
+    const next = new Map<number, number>();
+    let persistent = 0;
+    for (const [hid, c] of carriers) if (c >= thr) { const v = (this.geneStreak.get(hid) ?? 0) + 1; next.set(hid, v); if (v >= 10) persistent++; }
+    this.geneStreak = next;
+    let ecology = 0;
+    for (let r = 0; r < 6; r++) if (roles[r] >= 5) ecology++;
+    push('novelty', novelty); push('persistentGenes', persistent); push('ecology', ecology);
     this.muller.push({ tick: sim.tick, counts: living.map((s) => [s.id, s.count] as [number, number]) });
     this.births = this.deaths = this.recomb = this.exchanges = 0;
   }

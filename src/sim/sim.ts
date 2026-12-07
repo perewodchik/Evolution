@@ -256,8 +256,15 @@ export class Sim {
     if (this.tick % this.stats2.interval === 0) {
       sp.census(this.alive);
       this.stats2.exchanges = this.exchanges - this.lastExchanges; this.lastExchanges = this.exchanges;
+      const prevSpecies = this.stats2.series.species.length ? this.stats2.series.species[this.stats2.series.species.length - 1] : 0;
       this.stats2.record(this);
       this.stats2.compact();
+      const S = this.stats2.series;
+      const nowSpecies = S.species[S.species.length - 1];
+      if (prevSpecies >= 10 && nowSpecies < prevSpecies * 0.7) this.log('mass-extinction', `Массовое вымирание: видов ${prevSpecies} → ${nowSpecies}`);
+      if (this.stats2.stagnant === 20) this.log('stagnation', 'Застой: 20 интервалов без новых фенотипов');
+      const rf = S.recombFraction[S.recombFraction.length - 1];
+      if (rf > 0.1 && !this.seenRoles.has(100)) { this.seenRoles.add(100); this.log('sex', `Рекомбинация стала регулярной: ${(rf * 100).toFixed(0)}% рождений`); }
       // dominant role change
       const roles = [0, 0, 0, 0, 0, 0, 0];
       for (const o of this.alive) roles[roleOf(o.diet)]++;

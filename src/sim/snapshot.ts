@@ -25,7 +25,7 @@ export interface Snapshot {
   seenRoles: number[];
   events: Sim['events'];
   species: { next: number; rng: number[]; list: Species[] };
-  stats: { series: Record<string, number[]>; muller: Sim['stats2']['muller']; window: number[] };
+  stats: { series: Record<string, number[]>; muller: Sim['stats2']['muller']; window: number[]; seen: number[]; streak: [number, number][]; stagnant: number };
 }
 
 interface OrgState {
@@ -72,7 +72,7 @@ export function takeSnapshot(sim: Sim): Snapshot {
     seenTypes: [...sim.seenTypes], seenRoles: [...sim.seenRoles],
     events: deep(sim.events),
     species: { next: sim.species.nextId, rng: sim.species.rng.getState(), list: Array.from(sim.species.map.values()).map((s) => ({ ...deep({ ...s, ref: null }), ref: cloneGenome(s.ref) })) },
-    stats: { series: deep(st.series), muller: deep(st.muller), window: [st.births, st.deaths, st.recomb, st.exchanges] },
+    stats: { series: deep(st.series), muller: deep(st.muller), window: [st.births, st.deaths, st.recomb, st.exchanges], seen: [...st.seenPhenotypes], streak: [...st.geneStreak], stagnant: st.stagnant },
   };
 }
 
@@ -111,6 +111,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   const st = sim.stats2;
   st.series = deep(snap.stats.series) as typeof st.series; st.muller = deep(snap.stats.muller);
   [st.births, st.deaths, st.recomb, st.exchanges] = snap.stats.window;
+  st.seenPhenotypes = new Set(snap.stats.seen); st.geneStreak = new Map(snap.stats.streak); st.stagnant = snap.stats.stagnant;
   return sim;
 }
 
