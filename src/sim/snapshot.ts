@@ -5,6 +5,7 @@ import { Genome } from './genome';
 import { Organism } from './organism';
 import { Sim } from './sim';
 import { Species } from './species';
+import { SERIES_KEYS } from './stats';
 
 type Arr = Int32Array | Uint16Array | Uint32Array | Uint8Array | Float32Array;
 
@@ -39,7 +40,7 @@ interface OrgState {
 const WORLD_ARRAYS = ['occ', 'terrain', 'lightBase', 'light', 'nutrient', 'detritus', 'detritusEnergy', 'meat', 'meatEnergy', 'parasites', 'parasiteKey'] as const;
 const ORG_FIELDS = ['id', 'parentId', 'mateId', 'x', 'y', 'rot', 'birthTick', 'alive', 'energy', 'matter', 'damage', 'infection', 'age', 'speciesId',
   'generation', 'diet', 'children', 'vx', 'vy', 'vr', 'px', 'py', 'pr', 'touch', 'hurt', 'packetFrom', 'infKey', 'defectRate',
-  'ctlMove', 'ctlTurn', 'eatOut', 'attackOut', 'reproOut', 'mateOut', 'signalOut', 'scentOut', 'cells'] as const;
+  'ctlMove', 'ctlTurn', 'eatOut', 'attackOut', 'reproOut', 'mateOut', 'signalOut', 'scentOut', 'attachOut', 'detachOut', 'links', 'cells'] as const;
 const COUNTERS = ['nextId', 'nextHid', 'totalMatter', 'reseeds', 'exchanges', 'recombinantBirths', 'births', 'deaths', 'dominantRole', 'lastExchanges'] as const;
 
 const cloneGenome = (g: Genome): Genome => ({ reg: new Float64Array(g.reg), lock: g.lock, genes: g.genes.map((x) => ({ ...x })) });
@@ -88,7 +89,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   for (const s of snap.organisms) {
     const f = s.fields as Record<string, never>;
     const o = new Organism(f.id, f.parentId, f.mateId, cloneGenome(s.genome), f.x, f.y, f.rot, f.birthTick);
-    for (const k of ORG_FIELDS) (o as unknown as Record<string, unknown>)[k] = deep(f[k]);
+    for (const k of ORG_FIELDS) if (f[k] !== undefined) (o as unknown as Record<string, unknown>)[k] = deep(f[k]); // older files lack newer fields
     o.slot = s.slot;
     o.packet = s.packet ? cloneGenome(s.packet) : null;
     o.recompute();
@@ -111,6 +112,9 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   for (const s of snap.species.list) sim.species.map.set(s.id, { ...deep({ ...s, ref: null }), ref: cloneGenome(s.ref) } as Species);
   const st = sim.stats2;
   st.series = deep(snap.stats.series) as typeof st.series; st.muller = deep(snap.stats.muller);
+  // files saved before a series key existed: pad it with zeros
+  const len = st.series.tick.length;
+  for (const k of SERIES_KEYS) if (!st.series[k]) st.series[k] = new Array(len).fill(0);
   [st.births, st.deaths, st.recomb, st.exchanges] = snap.stats.window;
   st.seenPhenotypes = new Set(snap.stats.seen); st.geneStreak = new Map(snap.stats.streak); st.stagnant = snap.stats.stagnant;
   return sim;

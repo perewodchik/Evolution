@@ -9,6 +9,7 @@ import { World } from './world';
 import { SpeciesRegistry, SPECIES, ROLE_NAMES, roleOf } from './species';
 import { Stats } from './stats';
 import { feedAll, moveAll } from './animals';
+import { colonies, link, shareEnergy, touching, updateLinks } from './colony';
 import { INPUT_COUNT, OUTPUT_COUNT, brainCost, compileBrain } from './brain';
 import { ScentField, emitScents, fillInputs, readOutputs } from './senses';
 import { EXCHANGE, exchangeGenes, incompatibility, parasitesDecay, parasitesStep, releaseParasites } from './genetics';
@@ -212,7 +213,8 @@ export class Sim {
 
     // 4–5. thrust and movement; 7. feeding and attack
     for (const o of order) { o.touch = 0; o.hurt = 0; }
-    moveAll(this, order);
+    const byId = updateLinks(this, order);
+    moveAll(this, order, colonies(order, byId));
     if (this.cfg.exchange) exchangeGenes(this, order);
     feedAll(this, order);
     parasitesStep(this, order);
@@ -220,6 +222,7 @@ export class Sim {
     // 8. metabolism: photosynthesis with geometric shading
     this.computeCrown(order);
     for (const o of order) if (o.alive && o.cells.length) this.metabolize(o);
+    shareEnergy(order, byId);
 
     // 9. development
     for (const o of order) if (o.alive && (o.age + o.id) % b.growthInterval === 0) this.grow(o);
@@ -393,6 +396,19 @@ export class Sim {
   }
 
   /** Remove the outermost non-nucleus cell. Returns false if only the nucleus is left. */
+  /** build energy credit of transplanted bud cells (see tryPlace) */
+  private budCredit = 0;
+  private outermostBuild(o: Organism): number {
+    let best = -1, bestD = -1;
+    for (let i = 0; i < o.cells.length; i++) {
+      const c = o.cells[i];
+      if (c.type === CellType.Nucleus) continue;
+      const d = Math.abs(c.dx) + Math.abs(c.dy);
+      if (d > bestD) { bestD = d; best = i; }
+    }
+    return best < 0 ? 0 : CELL_SPECS[o.cells[best].type].build;
+  }
+
   private starve(o: Organism): boolean {
     let best = -1, bestD = -1;
     for (let i = 0; i < o.cells.length; i++) {
@@ -488,11 +504,12 @@ export class Sim {
 
   // ------------------------------------------------------------ development (docs/04 §4.3)
 
-  private grow(o: Organism): void {
+  /** One development step. `free`: the cell is a transplanted bud cell, its build energy was paid by the parent. */
+  private grow(o: Organism, free = false): boolean {
     const b = this.cfg.balance;
-    if (o.cells.length >= b.maxCells) return;
+    if (o.cells.length >= b.maxCells) return false;
     const g = o.genome.reg;
-    if (o.energy < g[LOCUS.growthReserve] * o.capacity) return;
+    if (!free && o.energy < g[LOCUS.growthReserve] * o.capacity) return false;
     const w = this.world;
     // deterministic cell order: by manhattan distance, then dy, then dx
     const cells = o.cells.slice().sort((a, c) =>
@@ -503,13 +520,14 @@ export class Sim {
       for (const c of cells) {
         if (!matchGrow(gene, c)) continue;
         const tx = c.dx + DIR_DX[gene.dir], ty = c.dy + DIR_DY[gene.dir];
-        if (this.tryPlace(o, gene.type, tx, ty, gene.orient, w)) return;
+        if (this.tryPlace(o, gene.type, tx, ty, gene.orient, w, free)) return true;
         if (gene.mirror && tx !== 0) {
           const mo = gene.orient === 1 ? 3 : gene.orient === 3 ? 1 : gene.orient;
-          if (this.adjacentToBody(o, -tx, ty) && this.tryPlace(o, gene.type, -tx, ty, mo, w)) return;
+          if (this.adjacentToBody(o, -tx, ty) && this.tryPlace(o, gene.type, -tx, ty, mo, w, free)) return true;
         }
       }
     }
+    return false;
   }
 
   private adjacentToBody(o: Organism, x: number, y: number): boolean {
@@ -518,15 +536,18 @@ export class Sim {
   }
 
   /** returns true if a cell was built (growth step consumed) */
-  private tryPlace(o: Organism, type: number, tx: number, ty: number, orient: number, w: World): boolean {
+  private tryPlace(o: Organism, type: number, tx: number, ty: number, orient: number, w: World, free = false): boolean {
     if (Math.abs(tx) > MORPH_MAX || Math.abs(ty) > MORPH_MAX) return false;
     if (type === CellType.Nucleus) return false;
     if (o.hasCellAt(tx, ty)) return false;
     const j = w.idx(o.wx(tx, ty), o.wy(tx, ty));
     if (w.occ[j] !== 0) return false;
     const s = CELL_SPECS[type];
-    if (o.matter < s.matter || o.energy < s.build) return false;
-    this.addCell(o, { type, dx: tx, dy: ty, dir: orient, hp: 0, defect: o.defectRate > 0 && this.rngLife.chance(o.defectRate) });
+    // a bud rebuilds transplanted cells for free, but only up to the build energy of the cells actually cut off
+    const credit = free && this.budCredit >= s.build;
+    if (o.matter < s.matter || (!credit && o.energy < s.build)) return false;
+    if (credit) this.budCredit -= s.build;
+    this.addCell(o, { type, dx: tx, dy: ty, dir: orient, hp: 0, defect: o.defectRate > 0 && this.rngLife.chance(o.defectRate) }, credit);
     return true;
   }
 
@@ -550,8 +571,20 @@ export class Sim {
     o.energy -= this.ledger.dissipate(nuc.build, 'build');
     o.energy -= childE;
     const extra = Math.floor(g[LOCUS.offspringMatter] * (o.matter - nuc.matter));
-    const childM = nuc.matter + extra;
+    let childM = nuc.matter + extra;
     o.matter -= childM;
+    // budding (docs/04 §4.3): the outermost budSize−1 cells are cut off and go to the bud as matter;
+    // the bud rebuilds them with its own program without paying build energy (the cells were already built)
+    let budCells = 0;
+    const want = Math.round(g[LOCUS.budSize]) - 1;
+    this.budCredit = 0;
+    while (budCells < want && o.cells.length > 2) {
+      const before = o.matter;
+      this.budCredit += this.outermostBuild(o);
+      if (!this.starve(o)) break;
+      childM += o.matter - before; o.matter = before;
+      budCells++;
+    }
     // genome
     let base = o.genome, mateId = 0, defectRate = 0;
     if (o.packet && this.rngLife.chance(g[LOCUS.recombRate])) {
@@ -571,6 +604,9 @@ export class Sim {
     child.speciesId = o.speciesId;
     this.addCell(child, { type: CellType.Nucleus, dx: 0, dy: 0, dir: 0, hp: 0 }, true);
     this.insert(child);
+    for (let k = 0; k < budCells; k++) if (!this.grow(child, true)) break;
+    this.budCredit = 0;
+    if (this.cfg.colonies && g[LOCUS.stayAttached] > 0 && this.rngLife.chance(g[LOCUS.stayAttached]) && touching(this, child, o)) link(o, child);
     const ns = this.species.assign(child, o.speciesId, this.tick);
     if (ns) ns.traits = ns.traits.filter((t) => !(this.species.map.get(ns.parentId)?.traits ?? []).includes(t));
     o.children++;

@@ -192,7 +192,7 @@ function sendInspect(id: number) {
       cells: o.cells.map((c) => ({ type: c.type, dx: c.dx, dy: c.dy, dir: c.dir })),
       genome: { reg: Object.fromEntries(LOCI.map((l, i) => [l.name, o.genome.reg[i]])), genes: o.genome.genes },
       diet: o.diet.slice(),
-      mateId: o.mateId, infection: o.infection, hasPacket: !!o.packet, role: roleOf(o.diet),
+      mateId: o.mateId, infection: o.infection, hasPacket: !!o.packet, role: roleOf(o.diet), links: o.links.slice(),
       brain: o.brain ? {
         neurons: o.brain.neurons, synapses: o.brain.synapses,
         nodes: Array.from({ length: o.brain.nNodes }, (_, i) => i),

@@ -145,7 +145,7 @@ export function fillInputs(sim: Sim, o: Organism, brain: Brain): void {
 
 /** Read brain outputs into organism control state; defaults when an output is unconnected. */
 export function readOutputs(o: Organism, brain: Brain | null): void {
-  if (!brain) { o.ctlMove = NaN; o.ctlTurn = NaN; o.eatOut = 1; o.attackOut = 0; o.reproOut = 0; o.mateOut = 0; o.signalOut = 1; o.scentOut = 1; return; }
+  if (!brain) { o.ctlMove = NaN; o.ctlTurn = NaN; o.eatOut = 1; o.attackOut = 0; o.reproOut = 0; o.mateOut = 0; o.signalOut = 1; o.scentOut = 1; o.attachOut = 0; o.detachOut = 0; return; }
   const con = brain.connected;
   o.ctlMove = con[OUT.move] || con[OUT.turn] ? brain.out(OUT.move) : NaN;
   o.ctlTurn = con[OUT.move] || con[OUT.turn] ? brain.out(OUT.turn) : NaN;
@@ -155,4 +155,6 @@ export function readOutputs(o: Organism, brain: Brain | null): void {
   o.mateOut = con[OUT.mate] ? brain.out(OUT.mate) : 0;
   o.signalOut = con[OUT.signal] ? Math.max(0, brain.out(OUT.signal)) : 1;
   o.scentOut = con[OUT.scent] ? Math.max(0, brain.out(OUT.scent)) : 1;
+  o.attachOut = con[OUT.attach] ? brain.out(OUT.attach) : 0;
+  o.detachOut = con[OUT.detach] ? brain.out(OUT.detach) : 0;
 }

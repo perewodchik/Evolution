@@ -12,7 +12,7 @@ export const SERIES_KEYS = [
   'recombFraction', 'exchanges', 'infected', 'births', 'deaths',
   'matterBody', 'matterFree', 'matterDead', 'matterSoil',
   'lightIn', 'dissipated',
-  'novelty', 'persistentGenes', 'ecology',
+  'novelty', 'persistentGenes', 'ecology', 'colonial', 'meanColony',
 ] as const;
 export type SeriesKey = (typeof SERIES_KEYS)[number];
 
@@ -36,7 +36,7 @@ export class Stats {
     const alive = sim.alive;
     const n = alive.length;
     const roles = [0, 0, 0, 0, 0, 0, 0];
-    let cells = 0, maxCells = 0, syn = 0, brains = 0, movers = 0, eyes = 0, genes = 0, infected = 0;
+    let cells = 0, maxCells = 0, syn = 0, brains = 0, movers = 0, eyes = 0, genes = 0, infected = 0, colonial = 0, linkSum = 0;
     const loci = [LOCUS.mutationRate, LOCUS.recombRate, LOCUS.donateRate, LOCUS.acceptRate, LOCUS.divThreshold, LOCUS.repairInvestment, LOCUS.learnRate];
     const lsum = loci.map(() => 0);
     let free = 0, body = 0;
@@ -49,6 +49,7 @@ export class Stats {
       if (mv) movers++; if (ey) eyes++;
       genes += o.genome.genes.length;
       if (o.infection > 0) infected++;
+      if (o.links.length) { colonial++; linkSum += o.links.length; }
       loci.forEach((l, i) => { lsum[i] += o.genome.reg[l]; });
       free += o.matter; body += o.bodyMatter;
     }
@@ -71,6 +72,7 @@ export class Stats {
     push('recombFraction', this.births ? this.recomb / this.births : 0);
     push('exchanges', this.exchanges); push('infected', infected / d);
     push('births', this.births); push('deaths', this.deaths);
+    push('colonial', colonial / d); push('meanColony', colonial ? linkSum / colonial : 0);
     push('matterBody', body); push('matterFree', free); push('matterDead', dead); push('matterSoil', soil);
     const light = sim.ledger.lightIn, diss = sim.ledger.totalDissipated();
     push('lightIn', light - this.lastLight); push('dissipated', diss - this.lastDissipated);

@@ -52,7 +52,9 @@ export class Organism {
   brain: Brain | null = null;
   /** control state from brain outputs (NaN = unconnected → default behaviour) */
   ctlMove = NaN; ctlTurn = NaN;
-  eatOut = 1; attackOut = 0; reproOut = 0; mateOut = 0; signalOut = 1; scentOut = 1;
+  eatOut = 1; attackOut = 0; reproOut = 0; mateOut = 0; signalOut = 1; scentOut = 1; attachOut = 0; detachOut = 0;
+  /** ids of organisms this one is attached to (colony, docs/03 §3.7) */
+  links: number[] = [];
   packet: Genome | null = null;
   infKey = 0;
   /** probability that a newly built cell is defective (hybrids) */

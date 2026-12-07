@@ -17,6 +17,8 @@ export const EXPERIMENTS: Record<string, { question: string; variants: [Variant,
     { label: 'паразиты вкл', patch: () => {} }, { label: 'паразиты выкл', patch: (c) => { c.parasites = false; } }] },
   islands: { question: 'Ускоряет ли изоляция видообразование?', variants: [
     { label: 'континент', patch: (c) => { c.wallFraction = 0; } }, { label: 'архипелаг', patch: (c) => { c.wallFraction = 0.22; } }] },
+  colonies: { question: 'Что выгоднее: колония (прикрепление и обмен энергией) или одиночная жизнь?', variants: [
+    { label: 'колонии возможны', patch: () => {} }, { label: 'без колоний', patch: (c) => { c.colonies = false; } }] },
   seasons: { question: 'Влияет ли изменчивость среды на пластичность и частоту мутаций?', variants: [
     { label: 'без сезонов', patch: (c) => { c.seasonAmp = 0; c.lightDrift = 0; } }, { label: 'сильные сезоны', patch: (c) => { c.seasonAmp = 0.6; c.lightDrift = 20; } }] },
 };
@@ -38,7 +40,7 @@ function runOne(name: string, vi: number, seed: number, ticks: number, size: num
     maxCells: max('maxCells'), meanCells: tail('meanCells'), meanSynapses: tail('meanSynapses'), brains: tail('brains'),
     heterotrophs: tail('role1') + tail('role2') + tail('role3') + tail('role4') + tail('role5'), firstHeterotroph: firstHet,
     mutationRate: tail('mutationRate'), recombRate: tail('recombRate'), recombFraction: tail('recombFraction'), learnRate: tail('learnRate'),
-    infected: tail('infected'), novelty: tail('novelty'), persistentGenes: tail('persistentGenes'), reseeds: sim.reseeds,
+    infected: tail('infected'), colonial: tail('colonial'), novelty: tail('novelty'), persistentGenes: tail('persistentGenes'), reseeds: sim.reseeds,
   };
   process.stdout.write(JSON.stringify(r) + '\n');
 }

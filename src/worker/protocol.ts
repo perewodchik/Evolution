@@ -29,7 +29,7 @@ export interface OrganismInfo {
   cells: { type: number; dx: number; dy: number; dir: number }[];
   genome: { reg: Record<string, number>; genes: unknown[] };
   diet: number[];
-  mateId: number; infection: number; hasPacket: boolean; role: number;
+  mateId: number; infection: number; hasPacket: boolean; role: number; links: number[];
   brain: { neurons: number; synapses: number; nodes: number[]; edges: [number, number, number][]; values: number[]; outputs: number[] } | null;
   species: SpeciesSummary | null;
 }

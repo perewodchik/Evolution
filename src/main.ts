@@ -168,7 +168,7 @@ function renderInspector(info: OrganismInfo | null) {
     <div class="dim">вещество ${fmt(info.matter)}</div>${bar(info.matter, 60, '#9c6b3c')}
     <div class="dim">повреждения ${fmt(info.damage)}</div>${bar(info.damage, 60000, '#ff6b6b')}
     <div class="dim">содержание ${info.upkeep} eu/тик</div>
-    <div class="dim">роль: ${['растение', 'травоядный', 'хищник', 'падальщик', 'редуцент', 'миксотроф', '—'][info.role]} · инфекция ${info.infection} · пакет генов: ${info.hasPacket ? 'есть' : 'нет'}${info.mateId ? ` · второй родитель #${info.mateId}` : ''}</div>
+    <div class="dim">роль: ${['растение', 'травоядный', 'хищник', 'падальщик', 'редуцент', 'миксотроф', '—'][info.role]} · инфекция ${info.infection} · пакет генов: ${info.hasPacket ? 'есть' : 'нет'}${info.mateId ? ` · второй родитель #${info.mateId}` : ''}${info.links.length ? ` · в колонии, связи: ${info.links.map((l) => '#' + l).join(', ')}` : ''}</div>
     <h3>Рацион (энергия)</h3>
     <div class="kv">${['свет', 'живые растения', 'живые животные', 'мясо', 'детрит'].map((n, i) => `<span>${n}</span><span>${fmt(info.diet[i])}</span>`).join('')}</div>
     ${info.species ? `<h3>Вид</h3><div><span class="sw" style="background:hsl(${info.species.hue},60%,52%)"></span><b>${info.species.name}</b></div>
@@ -240,7 +240,7 @@ function drawReports() {
     { name: 'donate', color: '#a3e635', values: S.donateRate }, { name: 'accept', color: '#2ec4b6', values: S.acceptRate },
     { name: 'repair', color: '#ffd23f', values: S.repairInvestment }, { name: 'learn×10', color: '#b07cff', values: S.learnRate.map((v) => v * 10) },
   ]);
-  lineChart(c('sex'), x, [{ name: 'доля рекомбинантных рождений', color: '#4cc2ff', values: S.recombFraction }, { name: 'доля заражённых', color: '#ff6b6b', values: S.infected }]);
+  lineChart(c('sex'), x, [{ name: 'доля рекомбинантных рождений', color: '#4cc2ff', values: S.recombFraction }, { name: 'доля заражённых', color: '#ff6b6b', values: S.infected }, { name: 'доля в колониях', color: '#2ec4b6', values: S.colonial }]);
   lineChart(c('matter'), x, [
     { name: 'тела', color: '#3ddc84', values: S.matterBody }, { name: 'свободное', color: '#ffd23f', values: S.matterFree },
     { name: 'детрит+мясо', color: '#7a2e2e', values: S.matterDead }, { name: 'почва', color: '#4a3b2a', values: S.matterSoil },
@@ -488,7 +488,7 @@ function reportMarkdown(): string {
   return `# Отчёт прогона\n\nТик ${S.tick[i]} · особей ${S.population[i]} · видов ${S.species[i]} · Шеннон ${S.shannon[i]?.toFixed(2)}\n\n` +
     `## Эпохи\n\n${computeEpochs().map((e) => `- **${e.start}–${e.end}** ${e.name}${e.milestones.length ? ` (новые органы: ${e.milestones.join(', ')})` : ''}`).join('\n')}\n\n` +
     `## Ключевые показатели (сейчас)\n\n| показатель | значение |\n|---|---|\n` +
-    ['meanCells', 'maxCells', 'meanSynapses', 'brains', 'movers', 'eyes', 'mutationRate', 'recombRate', 'recombFraction', 'infected', 'novelty', 'persistentGenes', 'ecology']
+    ['meanCells', 'maxCells', 'meanSynapses', 'brains', 'movers', 'eyes', 'mutationRate', 'recombRate', 'recombFraction', 'infected', 'colonial', 'novelty', 'persistentGenes', 'ecology']
       .map((k) => `| ${k} | ${Number(S[k][i] ?? 0).toFixed(3)} |`).join('\n') +
     `\n\n## Роли\n\n${ROLE_NAMES.map((n, r) => `- ${n}: ${S['role' + r][i]}`).join('\n')}\n\n` +
     `## Крупнейшие виды\n\n| вид | пик | основан | вымер | роль | предок | новые черты |\n|---|---|---|---|---|---|---|\n` +

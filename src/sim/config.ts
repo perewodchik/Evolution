@@ -32,6 +32,8 @@ export interface WorldConfig {
   reseed: boolean;
   /** cell types mutations may produce (unimplemented ones are excluded until their stage) */
   enabledCellTypes: CellType[];
+  /** attachment into colonies is physically possible (docs/03 §3.7) */
+  colonies: boolean;
   /** brains may evolve (stage 3+) */
   neural: boolean;
   /** parasites with key/lock matching */
@@ -61,7 +63,8 @@ export function defaultConfig(overrides: Partial<WorldConfig> = {}): WorldConfig
     initialOrganisms: 200,
     initialEnergy: 600,
     reseed: true,
-    enabledCellTypes: [CellType.Photo, CellType.Root, CellType.Store, CellType.Mouth, CellType.Flagellum, CellType.Spike, CellType.Armor, CellType.Eye, CellType.Nose, CellType.Signal],
+    colonies: true,
+    enabledCellTypes: [CellType.Photo, CellType.Root, CellType.Store, CellType.Mouth, CellType.Flagellum, CellType.Spike, CellType.Armor, CellType.Eye, CellType.Nose, CellType.Signal, CellType.Adhesion],
     neural: true,
     parasites: true,
     exchange: true,
