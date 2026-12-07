@@ -58,6 +58,8 @@ export class World {
   readonly nb9: Int32Array;
   /** neighbour table: nb4[i*4+k] is the cell next to i in direction k */
   readonly nb4: Int32Array;
+  /** temporary light modifiers (eclipse/flash, docs/02 §2.8): circle (x, y, r) × f until tick `until` */
+  lightEvents: { x: number; y: number; r: number; f: number; until: number }[] = [];
   /** cells holding free parasites (upper bound; recounted by parasitesDecay) */
   freeParasites = 0;
 
@@ -141,6 +143,7 @@ export class World {
     this.ox = Math.round(Math.cos(ang) * cfg.lightDrift * year);
     this.oy = Math.round(Math.sin(ang) * cfg.lightDrift * year);
     const W = this.W;
+    this.lightEvents = this.lightEvents.filter((e) => e.until > tick);
     for (let y = 0; y < this.H; y++) {
       for (let x = 0; x < W; x++) {
         const i = y * W + x;
@@ -148,6 +151,12 @@ export class World {
         let v = this.lightBase[this.idx(x + this.ox, y + this.oy)] * season;
         if (this.terrain[i] === Terrain.Dark) v *= 0.1;
         else if (this.terrain[i] === Terrain.Shallow) v *= 1.2;
+        for (const e of this.lightEvents) {
+          let dx = Math.abs(x - e.x), dy = Math.abs(y - e.y);
+          if (dx > W / 2) dx = W - dx;
+          if (dy > this.H / 2) dy = this.H - dy;
+          if (dx * dx + dy * dy <= e.r * e.r) v *= e.f;
+        }
         this.light[i] = v > 65535 ? 65535 : v < 0 ? 0 : Math.round(v);
       }
     }

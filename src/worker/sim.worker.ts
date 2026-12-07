@@ -115,13 +115,10 @@ function catastrophe(kind: string, x: number, y: number, r: number) {
     }
     sim.log('catastrophe', 'Эпидемия: занесены паразиты');
   } else {
-    const f = kind === 'eclipse' ? 0.1 : 3;
-    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) {
-      const i = w.idx(x + dx, y + dy);
-      w.lightBase[i] = Math.min(65535, Math.round(w.lightBase[i] * f));
-    }
+    const f = kind === 'eclipse' ? 0.1 : 3, duration = 3000;
+    w.lightEvents.push({ x: ((x % w.W) + w.W) % w.W, y: ((y % w.H) + w.H) % w.H, r, f, until: sim.tick + duration });
     w.updateLight(sim.tick);
-    sim.log('catastrophe', kind === 'eclipse' ? 'Затмение (свет ×0,1)' : 'Вспышка (свет ×3)');
+    sim.log('catastrophe', kind === 'eclipse' ? `Затмение (свет ×0,1 на ${duration} тиков)` : `Вспышка (свет ×3 на ${duration} тиков)`);
   }
   sendFrame(); sendStats();
 }

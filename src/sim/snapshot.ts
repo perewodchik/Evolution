@@ -14,6 +14,7 @@ export interface Snapshot {
   cfg: WorldConfig;
   tick: number;
   world: Record<string, Arr | number>;
+  lightEvents?: { x: number; y: number; r: number; f: number; until: number }[];
   scent: Float32Array[];
   organisms: OrgState[];
   aliveOrder: number[];
@@ -49,6 +50,7 @@ const deep = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 export function takeSnapshot(sim: Sim): Snapshot {
   const w = sim.world as unknown as Record<string, Arr | number>;
   const world: Record<string, Arr | number> = { ox: sim.world.ox, oy: sim.world.oy };
+  const lightEvents = deep(sim.world.lightEvents);
   for (const k of WORLD_ARRAYS) world[k] = (w[k] as Arr).slice();
   const organisms: OrgState[] = [];
   for (const o of sim.orgs) {
@@ -64,7 +66,7 @@ export function takeSnapshot(sim: Sim): Snapshot {
   for (const k of COUNTERS) counters[k] = (sim as unknown as Record<string, number>)[k];
   const st = sim.stats2;
   return {
-    version: 1, cfg: deep(sim.cfg), tick: sim.tick, world,
+    version: 1, cfg: deep(sim.cfg), tick: sim.tick, world, lightEvents,
     scent: sim.scent.c.map((a) => a.slice()),
     organisms, aliveOrder: sim.alive.map((o) => o.slot), slots: sim.orgs.length, freeSlots: sim.freeSlots.slice(),
     counters,
@@ -83,6 +85,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   const w = sim.world as unknown as Record<string, Arr | number>;
   for (const k of WORLD_ARRAYS) (w[k] as Arr).set(snap.world[k] as Arr);
   sim.world.ox = snap.world.ox as number; sim.world.oy = snap.world.oy as number;
+  sim.world.lightEvents = deep(snap.lightEvents ?? []);
   sim.world.freeParasites = sim.world.parasites.reduce((n, v) => n + (v > 0 ? 1 : 0), 0);
   snap.scent.forEach((a, k) => sim.scent.c[k].set(a));
   sim.orgs = new Array(snap.slots).fill(null);
