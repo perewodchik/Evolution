@@ -67,19 +67,24 @@ function integrate(o: Organism, fx: number, fy: number, tq: number, mass: number
  */
 export function moveAll(sim: Sim, order: Organism[], groups: Map<number, Organism[]> = new Map()): void {
   const w = sim.world, b = sim.cfg.balance;
-  const force = new Map<Organism, [number, number, number]>();
-  for (const o of order) if (o.alive) force.set(o, thrust(sim, o));
+  for (const o of order) {
+    if (!o.alive) continue;
+    if (o.flagella === 0) { o.fx = o.fy = o.tq = 0; continue; }
+    const f = thrust(sim, o); o.fx = f[0]; o.fy = f[1]; o.tq = f[2];
+  }
   const proposals: Proposal[] = [];
   const done = new Set<Organism[]>();
   for (const o of order) {
     if (!o.alive) continue;
-    const grp = groups.get(o.id);
+    const grp = groups.size ? groups.get(o.id) : undefined;
+    // a lone body with no working flagella and no velocity cannot move (exact shortcut)
+    if (!grp && o.flagella === 0 && o.vx === 0 && o.vy === 0 && o.vr === 0) continue;
     if (grp && done.has(grp)) continue;
     const members = grp ?? [o];
     if (grp) done.add(grp);
     const lead = members[0];
     let fx = 0, fy = 0, tq = 0, mass = 0;
-    for (const m of members) { const f = force.get(m)!; fx += f[0]; fy += f[1]; tq += f[2]; mass += m.bodyMatter; }
+    for (const m of members) { fx += m.fx; fy += m.fy; tq += m.tq; mass += m.bodyMatter; }
     const stepD = integrate(lead, fx, fy, tq, Math.max(1, mass), members.length === 1, b);
     for (const m of members) if (m !== lead) { m.vx = lead.vx; m.vy = lead.vy; m.vr = 0; m.px = lead.px; m.py = lead.py; m.pr = 0; }
     if (!stepD) continue;

@@ -1,6 +1,6 @@
 /** Organism state (docs/03-organism.md §3.1). */
 import { CELL_SPECS, CellType, rotX, rotY } from './cells';
-import { Genome } from './genome';
+import { Genome, LOCUS } from './genome';
 import type { Brain } from './brain';
 
 export interface Cell {
@@ -65,21 +65,46 @@ export class Organism {
     public id: number,
     public parentId: number,
     public mateId: number,
-    public genome: Genome,
+    genome: Genome,
     public x: number,
     public y: number,
     public rot: number,
     public birthTick: number,
-  ) {}
+  ) { this._genome = genome; this.cacheGenes(); }
+
+  private _genome!: Genome;
+  get genome(): Genome { return this._genome; }
+  set genome(g: Genome) { this._genome = g; this.cacheGenes(); }
+  /**
+   * Genes read every tick, copied into plain fields: reading them through genome.reg costs a cache miss per
+   * organism per phase. The genome does not change during life; the setter refreshes the copies.
+   */
+  gMatterCapacity = 0; gRepair = 0; gDonate = 0; gAccept = 0; gMateChoice = 0; gDivThreshold = 0; gGrowthReserve = 0;
+  private cacheGenes(): void {
+    const r = this._genome.reg;
+    this.gMatterCapacity = r[LOCUS.matterCapacity]; this.gRepair = r[LOCUS.repairInvestment];
+    this.gDonate = r[LOCUS.donateRate]; this.gAccept = r[LOCUS.acceptRate]; this.gMateChoice = r[LOCUS.mateChoice];
+    this.gDivThreshold = r[LOCUS.divThreshold]; this.gGrowthReserve = r[LOCUS.growthReserve];
+  }
 
   recompute(): void {
-    let cap = 0, up = 0, m = 0;
+    let cap = 0, up = 0, m = 0, fl = 0;
     for (const c of this.cells) {
       const s = CELL_SPECS[c.type];
       cap += s.capacity; up += s.upkeep; m += c.hp;
+      if (c.type === CellType.Flagellum && !c.defect) fl++;
     }
+    this.flagella = fl;
     this.capacity = cap; this.upkeep = up; this.bodyMatter = m;
+    this.growPlan = null;
   }
+  /** working flagella (cached by recompute) */
+  flagella = 0;
+  /** thrust of this tick (movement scratch) */
+  fx = 0; fy = 0; tq = 0;
+  /** cached development plan (Sim.buildGrowPlan); null = rebuild */
+  growPlan: Int32Array | null = null;
+  growPlanUntil = 0;
 
   /** world x of a body-space offset */
   wx(dx: number, dy: number): number { return this.x + rotX(dx, dy, this.rot); }

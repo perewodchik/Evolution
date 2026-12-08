@@ -35,7 +35,7 @@ export function exchangeGenes(sim: Sim, order: Organism[]): void {
   const w = sim.world, rng = sim.rngLife;
   for (const a of order) {
     if (!a.alive) continue;
-    const donate = a.genome.reg[LOCUS.donateRate];
+    const donate = a.gDonate;
     if (donate <= 0) continue;
     const seen: number[] = [];
     for (const c of a.cells) {
@@ -46,11 +46,11 @@ export function exchangeGenes(sim: Sim, order: Organism[]): void {
         seen.push(v);
         const b = sim.orgs[v - 1];
         if (!b || !b.alive) continue;
-        const accept = b.genome.reg[LOCUS.acceptRate];
+        const accept = b.gAccept;
         if (accept <= 0) continue;
         let p = donate * accept * (1 + Math.max(0, a.mateOut) + Math.max(0, b.mateOut));
         if (c.type === CellType.Adhesion) p *= 2;
-        const choice = b.genome.reg[LOCUS.mateChoice];
+        const choice = b.gMateChoice;
         p *= Math.max(0, 1 + choice * labelSimilarity(a, b));
         p = Math.min(1, p * 0.1); // per-tick rate
         const r = rng.float();
@@ -110,7 +110,7 @@ export function parasitesStep(sim: Sim, order: Organism[]): void {
   for (const o of order) {
     if (!o.alive || o.infection === 0) continue;
     // growth, clearance by repair, drain
-    const repair = o.genome.reg[LOCUS.repairInvestment];
+    const repair = o.gRepair;
     o.infection = Math.min(10000, o.infection + Math.ceil(o.infection * PARASITE.growth) - Math.floor(repair * 3));
     if (o.infection <= 0) { o.infection = 0; continue; }
     const drain = Math.min(o.energy, Math.ceil(o.infection * PARASITE.drain));

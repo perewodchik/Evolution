@@ -300,10 +300,9 @@ export class Sim {
 
   private metabolize(o: Organism): void {
     const w = this.world, b = this.cfg.balance, cr = this.crown;
-    const g = o.genome.reg;
     // income
     let income = 0;
-    const matterCap = Math.max(20, Math.floor(g[LOCUS.matterCapacity] * o.bodyMatter));
+    const matterCap = Math.max(20, Math.floor(o.gMatterCapacity * o.bodyMatter));
     const center = b.crownCenter, side = (1 - b.crownCenter) / 8;
     for (const c of o.cells) {
       if (c.defect) continue;
@@ -329,7 +328,7 @@ export class Sim {
 
     // upkeep, repair, aging
     const up = o.upkeep + brainCost(o.brain) + (o.packet ? EXCHANGE.packetUpkeep : 0);
-    const repair = Math.floor(g[LOCUS.repairInvestment] * b.repairBudget * up);
+    const repair = Math.floor(o.gRepair * b.repairBudget * up);
     const pay = Math.min(o.energy, up);
     o.energy -= this.ledger.dissipate(pay, 'upkeep');
     if (pay < up) {
@@ -508,26 +507,46 @@ export class Sim {
   private grow(o: Organism, free = false): boolean {
     const b = this.cfg.balance;
     if (o.cells.length >= b.maxCells) return false;
-    const g = o.genome.reg;
-    if (!free && o.energy < g[LOCUS.growthReserve] * o.capacity) return false;
+    if (!free && o.energy < o.gGrowthReserve * o.capacity) return false;
     const w = this.world;
+    if (!o.growPlan || o.age >= o.growPlanUntil) this.buildGrowPlan(o);
+    const plan = o.growPlan!;
+    for (let q = 0; q < plan.length; q += 4) {
+      if (this.tryPlace(o, plan[q], plan[q + 1], plan[q + 2], plan[q + 3], w, free)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Ordered list of placements the development program could make: (type, dx, dy, orient) × n.
+   * Morphogens depend only on the body layout, so the list changes only when cells change
+   * (Organism.recompute clears it) or the organism reaches a gene's ageMin. Placements that can never
+   * succeed for this body (outside MORPH_MAX, nucleus, own cell) are left out; the world and resources are
+   * checked at each attempt. Order and result are exactly those of trying every rule on every cell.
+   */
+  private buildGrowPlan(o: Organism): void {
     // deterministic cell order: by manhattan distance, then dy, then dx
     const cells = o.cells.slice().sort((a, c) =>
       (Math.abs(a.dx) + Math.abs(a.dy)) - (Math.abs(c.dx) + Math.abs(c.dy)) || a.dy - c.dy || a.dx - c.dx);
+    const plan: number[] = [];
+    let until = Infinity;
+    const ok = (type: number, tx: number, ty: number) =>
+      Math.abs(tx) <= MORPH_MAX && Math.abs(ty) <= MORPH_MAX && type !== CellType.Nucleus && !o.hasCellAt(tx, ty);
     for (const gene of o.genome.genes) {
       if (gene.kind !== GeneKind.Grow || !gene.enabled) continue;
-      if (o.age < gene.ageMin) continue;
+      if (o.age < gene.ageMin) { if (gene.ageMin < until) until = gene.ageMin; continue; }
       for (const c of cells) {
         if (!matchGrow(gene, c)) continue;
         const tx = c.dx + DIR_DX[gene.dir], ty = c.dy + DIR_DY[gene.dir];
-        if (this.tryPlace(o, gene.type, tx, ty, gene.orient, w, free)) return true;
+        if (ok(gene.type, tx, ty)) plan.push(gene.type, tx, ty, gene.orient);
         if (gene.mirror && tx !== 0) {
           const mo = gene.orient === 1 ? 3 : gene.orient === 3 ? 1 : gene.orient;
-          if (this.adjacentToBody(o, -tx, ty) && this.tryPlace(o, gene.type, -tx, ty, mo, w, free)) return true;
+          if (this.adjacentToBody(o, -tx, ty) && ok(gene.type, -tx, ty)) plan.push(gene.type, -tx, ty, mo);
         }
       }
     }
-    return false;
+    o.growPlan = Int32Array.from(plan);
+    o.growPlanUntil = until;
   }
 
   private adjacentToBody(o: Organism, x: number, y: number): boolean {
@@ -556,7 +575,7 @@ export class Sim {
   private tryReproduce(o: Organism): void {
     const b = this.cfg.balance, g = o.genome.reg;
     if (o.reproOut < -0.5) return;
-    if (o.reproOut <= 0.5 && o.energy < g[LOCUS.divThreshold] * o.capacity) return;
+    if (o.reproOut <= 0.5 && o.energy < o.gDivThreshold * o.capacity) return;
     const nuc = CELL_SPECS[CellType.Nucleus];
     if (o.matter < nuc.matter) return;
     const copy = Math.ceil(o.genome.genes.length * b.copyCostPerGene * (1 + b.fidelityCost / g[LOCUS.mutationRate]));
