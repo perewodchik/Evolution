@@ -105,6 +105,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   }
   sim.freeSlots = snap.freeSlots.slice();
   sim.alive = snap.aliveOrder.map((slot) => sim.orgs[slot]!);
+  sim.rebuildCrown();
   for (const k of COUNTERS) (sim as unknown as Record<string, number>)[k] = snap.counters[k];
   sim.rngWorld.setState(snap.rng.world); sim.rngOrder.setState(snap.rng.order);
   sim.rngMut.setState(snap.rng.mut); sim.rngLife.setState(snap.rng.life);

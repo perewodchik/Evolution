@@ -71,7 +71,10 @@ export class Sim {
   readonly rngMut: Rng;
   readonly rngLife: Rng;
 
-  /** scratch: crown overlap counts per cell */
+  /**
+   * Crown overlap: how many photo-cell crowns (3×3) cover each world cell. Maintained incrementally
+   * whenever a photo cell is placed, removed or moved (crownAdd); rebuildCrown recomputes it from scratch.
+   */
   crown: Uint8Array;
 
   constructor(readonly cfg: WorldConfig, init = true) {
@@ -156,6 +159,7 @@ export class Sim {
     for (const c of o.cells) {
       c.wi = this.world.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
       this.world.occ[c.wi] = slot + 1;
+      if (c.type === CellType.Photo) this.crownAdd(c.wi, 1);
     }
     o.recompute();
     o.brain = this.cfg.neural ? compileBrain(o.genome) : null;
@@ -176,6 +180,7 @@ export class Sim {
     if (o.slot >= 0) {
       c.wi = this.world.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
       this.world.occ[c.wi] = o.slot + 1;
+      if (c.type === CellType.Photo) this.crownAdd(c.wi, 1);
       o.recompute();
     }
     if (!this.seenTypes.has(c.type)) {
@@ -215,12 +220,11 @@ export class Sim {
     for (const o of order) { o.touch = 0; o.hurt = 0; }
     const byId = updateLinks(this, order);
     moveAll(this, order, colonies(order, byId));
-    if (this.cfg.exchange) exchangeGenes(this, order);
+    if (this.cfg.exchange && this.tick % EXCHANGE.interval === 0) exchangeGenes(this, order);
     feedAll(this, order);
     parasitesStep(this, order);
 
     // 8. metabolism: photosynthesis with geometric shading
-    this.computeCrown(order);
     for (const o of order) if (o.alive && o.cells.length) this.metabolize(o);
     shareEnergy(order, byId);
 
@@ -286,17 +290,17 @@ export class Sim {
   lastExchanges = 0;
   seenRoles = new Set<number>();
 
-  private computeCrown(order: Organism[]): void {
-    const cr = this.crown;
-    cr.fill(0);
-    for (const o of order) {
-      for (const c of o.cells) {
-        if (c.type !== CellType.Photo) continue;
-        const nb = this.world.nb9, base = c.wi! * 9;
-        for (let k = 0; k < 9; k++) { const j = nb[base + k]; if (cr[j] < 255) cr[j]++; }
-      }
-    }
+  crownAdd(wi: number, d: number): void {
+    const nb = this.world.nb9, cr = this.crown, base = wi * 9;
+    for (let k = 0; k < 9; k++) cr[nb[base + k]] += d;
   }
+
+  /** Recompute crown overlap from all living photo cells (after restoring a snapshot; tests). */
+  rebuildCrown(): void {
+    this.crown.fill(0);
+    for (const o of this.alive) for (const c of o.cells) if (c.type === CellType.Photo) this.crownAdd(c.wi!, 1);
+  }
+
 
   private metabolize(o: Organism): void {
     const w = this.world, b = this.cfg.balance, cr = this.crown;
@@ -324,7 +328,7 @@ export class Sim {
     }
     const inc = Math.floor(income);
     o.energy += this.ledger.light(inc);
-    o.diet[Diet.Light] += inc;
+    o.d0 += inc;
 
     // upkeep, repair, aging
     const up = o.upkeep + brainCost(o.brain) + (o.packet ? EXCHANGE.packetUpkeep : 0);
@@ -389,7 +393,7 @@ export class Sim {
         const gain = Math.floor(e * b.eatEfficiency);
         this.ledger.dissipate(e - gain, 'transfer');
         o.energy += gain; o.matter += m;
-        o.diet[meat ? Diet.Meat : Diet.Detritus] += gain;
+        o.eat(meat ? Diet.Meat : Diet.Detritus, gain);
       }
     }
   }
@@ -427,6 +431,7 @@ export class Sim {
     const c = o.cells[idx];
     const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
     w.occ[j] = 0;
+    if (c.type === CellType.Photo) this.crownAdd(j, -1);
     const m = c.hp;
     if (autolysis) o.matter += m;
     else this.dropDead(j, m, 0, CELL_SPECS[c.type].animal);
@@ -459,6 +464,7 @@ export class Sim {
       if (seen[i]) { keep.push(c); return; }
       const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
       w.occ[j] = 0;
+      if (c.type === CellType.Photo) this.crownAdd(j, -1);
       this.dropDead(j, c.hp, 0, CELL_SPECS[c.type].animal);
     });
     o.cells = keep;
@@ -488,6 +494,7 @@ export class Sim {
       const c = o.cells[i];
       const j = w.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
       w.occ[j] = 0;
+      if (c.type === CellType.Photo) this.crownAdd(j, -1);
       const e = Math.floor((o.energy * CELL_SPECS[c.type].capacity) / cap);
       left -= e;
       this.dropDead(j, c.hp, e, CELL_SPECS[c.type].animal);

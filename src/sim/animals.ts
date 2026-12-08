@@ -123,11 +123,14 @@ export function moveAll(sim: Sim, order: Organism[], groups: Map<number, Organis
     for (const ts of p.targets) { for (const t of ts) if (!p.selfs.has(w.occ[t]) && claims.get(t)! > 1) { ok = false; break; } if (!ok) break; }
     if (ok) accepted.push(p); else for (const m of p.members) stop(m);
   }
-  for (const p of accepted) for (const m of p.members) for (const c of m.cells) if (w.occ[c.wi!] === m.slot + 1) w.occ[c.wi!] = 0;
+  for (const p of accepted) for (const m of p.members) for (const c of m.cells) {
+    if (w.occ[c.wi!] === m.slot + 1) w.occ[c.wi!] = 0;
+    if (c.type === CellType.Photo) sim.crownAdd(c.wi!, -1);
+  }
   for (const p of accepted) {
     p.members.forEach((o, i) => {
       o.x = ((p.nx[i] % w.W) + w.W) % w.W; o.y = ((p.ny[i] % w.H) + w.H) % w.H; o.rot = p.nrot[i];
-      o.cells.forEach((c, j) => { c.wi = p.targets[i][j]; w.occ[c.wi] = o.slot + 1; });
+      o.cells.forEach((c, j) => { c.wi = p.targets[i][j]; w.occ[c.wi] = o.slot + 1; if (c.type === CellType.Photo) sim.crownAdd(c.wi, 1); });
     });
   }
 }
@@ -199,7 +202,7 @@ export function feedAll(sim: Sim, order: Organism[]): void {
       if (total <= 0) continue;
       const share = Math.floor(total / list.length);
       const eFrac = victim.bodyMatter > 0 ? victim.energy / victim.bodyMatter : 0;
-      const isPlant = PLANT_TYPES.has(cell.type) && victim.diet[Diet.Light] >= victim.diet[Diet.LiveAnimal] + victim.diet[Diet.Meat];
+      const isPlant = PLANT_TYPES.has(cell.type) && victim.d0 >= victim.d2 + victim.d3;
       let taken = 0;
       for (const cl of list) {
         if (share <= 0) break;
@@ -215,7 +218,7 @@ export function feedAll(sim: Sim, order: Organism[]): void {
           sim.ledger.dissipate(e - gain, 'transfer');
           cl.o.energy += gain;
           cl.o.matter += m;
-          cl.o.diet[isPlant ? Diet.LivePlant : Diet.LiveAnimal] += gain;
+          cl.o.eat(isPlant ? Diet.LivePlant : Diet.LiveAnimal, gain);
           if (cl.o.energy > cl.o.capacity) cl.o.energy -= sim.ledger.dissipate(cl.o.energy - cl.o.capacity, 'overflow');
         }
       }
@@ -251,7 +254,7 @@ export function feedAll(sim: Sim, order: Organism[]): void {
         const gain = Math.floor(e * b.eatEfficiency);
         sim.ledger.dissipate(e - gain, 'transfer');
         cl.o.energy += gain; cl.o.matter += m;
-        cl.o.diet[fromMeat ? Diet.Meat : Diet.Detritus] += gain + 1;
+        cl.o.eat(fromMeat ? Diet.Meat : Diet.Detritus, gain + 1);
         if (cl.o.energy > cl.o.capacity) cl.o.energy -= sim.ledger.dissipate(cl.o.energy - cl.o.capacity, 'overflow');
       }
     }

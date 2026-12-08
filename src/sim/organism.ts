@@ -35,8 +35,20 @@ export class Organism {
   speciesId = 0;
   generation = 0;
   cells: Cell[] = [];
-  /** diet totals (energy eu) by source */
-  diet = [0, 0, 0, 0, 0];
+  /** diet totals (energy eu) by source, kept as fields (hot path); `diet` gives/sets them as an array */
+  d0 = 0; d1 = 0; d2 = 0; d3 = 0; d4 = 0;
+  get diet(): number[] { return [this.d0, this.d1, this.d2, this.d3, this.d4]; }
+  set diet(v: number[]) { [this.d0, this.d1, this.d2, this.d3, this.d4] = v; }
+  /** add energy obtained from a diet source */
+  eat(source: Diet, amount: number): void {
+    switch (source) {
+      case Diet.Light: this.d0 += amount; break;
+      case Diet.LivePlant: this.d1 += amount; break;
+      case Diet.LiveAnimal: this.d2 += amount; break;
+      case Diet.Meat: this.d3 += amount; break;
+      default: this.d4 += amount;
+    }
+  }
   /** velocity and position/rotation accumulators (docs/03 §3.4) */
   vx = 0; vy = 0; vr = 0;
   px = 0; py = 0; pr = 0;

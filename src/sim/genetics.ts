@@ -11,6 +11,8 @@ export const EXCHANGE = {
   /** distance at which crossing becomes impossible */
   deltaMax: 3.0,
   packetUpkeep: 2,
+  /** contacts are evaluated every `interval` ticks with the probability of `interval` independent ticks */
+  interval: 4,
 };
 
 /** compatibility f(δ) = max(0, 1 − δ/δmax)² */
@@ -52,7 +54,7 @@ export function exchangeGenes(sim: Sim, order: Organism[]): void {
         if (c.type === CellType.Adhesion) p *= 2;
         const choice = b.gMateChoice;
         p *= Math.max(0, 1 + choice * labelSimilarity(a, b));
-        p = Math.min(1, p * 0.1); // per-tick rate
+        p = 1 - Math.pow(1 - Math.min(1, p * 0.1), EXCHANGE.interval); // per-tick rate 0.1·p over the interval
         const r = rng.float();
         if (r >= p) continue;
         const f = compatibility(distance(a.genome, b.genome));

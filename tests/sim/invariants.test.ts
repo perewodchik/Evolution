@@ -55,3 +55,13 @@ describe('conservation (A1, EV-2, EV-3)', () => {
     expect(occupied).toBe(cells);
   });
 });
+
+describe('incremental crown (shading)', () => {
+  it('matches a full recomputation after a long run', () => {
+    const sim = new Sim(defaultConfig({ seed: 5, width: 48, height: 48 }));
+    for (let t = 0; t < 3000; t++) sim.step();
+    const inc = sim.crown.slice();
+    sim.rebuildCrown();
+    expect(Array.from(inc)).toEqual(Array.from(sim.crown));
+  });
+});
