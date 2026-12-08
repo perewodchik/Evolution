@@ -10,7 +10,8 @@
     "test:slow": "SLOW=1 vitest run",
     "sim": "tsx scripts/sim.ts",
     "lint": "eslint src",
-    "experiment": "tsx scripts/experiment.ts"
+    "experiment": "tsx scripts/experiment.ts",
+    "deploy": "vite build && cd dist && npx -y vercel@latest deploy --prod --yes --name evolution-sim"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
