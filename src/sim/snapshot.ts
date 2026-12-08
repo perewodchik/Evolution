@@ -2,7 +2,7 @@
 import { compileBrain } from './brain';
 import { WorldConfig } from './config';
 import { Genome } from './genome';
-import { Organism } from './organism';
+import { Organism, makeCell } from './organism';
 import { Sim } from './sim';
 import { Species } from './species';
 import { SERIES_KEYS } from './stats';
@@ -93,6 +93,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
     const f = s.fields as Record<string, never>;
     const o = new Organism(f.id, f.parentId, f.mateId, cloneGenome(s.genome), f.x, f.y, f.rot, f.birthTick);
     for (const k of ORG_FIELDS) if (f[k] !== undefined) (o as unknown as Record<string, unknown>)[k] = deep(f[k]); // older files lack newer fields
+    o.cells = o.cells.map(makeCell);
     o.slot = s.slot;
     o.packet = s.packet ? cloneGenome(s.packet) : null;
     o.recompute();
@@ -106,6 +107,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   sim.freeSlots = snap.freeSlots.slice();
   sim.alive = snap.aliveOrder.map((slot) => sim.orgs[slot]!);
   sim.rebuildCrown();
+  for (const o of sim.alive) sim.byId.set(o.id, o);
   for (const k of COUNTERS) (sim as unknown as Record<string, number>)[k] = snap.counters[k];
   sim.rngWorld.setState(snap.rng.world); sim.rngOrder.setState(snap.rng.order);
   sim.rngMut.setState(snap.rng.mut); sim.rngLife.setState(snap.rng.life);

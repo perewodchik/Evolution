@@ -18,6 +18,14 @@ export interface Cell {
   defect?: boolean;
 }
 
+/**
+ * Every stored cell has the same fields in the same order, so V8 keeps one hidden class for cells and
+ * the many loops over cells stay monomorphic (mixed shapes made them several times slower).
+ */
+export function makeCell(c: Cell): Cell {
+  return { type: c.type, dx: c.dx, dy: c.dy, dir: c.dir, hp: c.hp, wi: c.wi ?? -1, defect: !!c.defect };
+}
+
 export const enum DeathCause { Starvation = 0, Aging = 1, Eaten = 2, Parasite = 3, Catastrophe = 4, Nucleus = 5, Background = 6 }
 export const DEATH_CAUSE_NAMES = ['голод', 'старость', 'съеден', 'паразиты', 'катастрофа', 'ядро разрушено', 'случайность'];
 
@@ -92,26 +100,30 @@ export class Organism {
    * organism per phase. The genome does not change during life; the setter refreshes the copies.
    */
   gMatterCapacity = 0; gRepair = 0; gDonate = 0; gAccept = 0; gMateChoice = 0; gDivThreshold = 0; gGrowthReserve = 0;
+  gScentChannel = 0; gScentRate = 0; gMouthGated = 0;
   private cacheGenes(): void {
     const r = this._genome.reg;
     this.gMatterCapacity = r[LOCUS.matterCapacity]; this.gRepair = r[LOCUS.repairInvestment];
     this.gDonate = r[LOCUS.donateRate]; this.gAccept = r[LOCUS.acceptRate]; this.gMateChoice = r[LOCUS.mateChoice];
     this.gDivThreshold = r[LOCUS.divThreshold]; this.gGrowthReserve = r[LOCUS.growthReserve];
+    this.gScentChannel = r[LOCUS.scentChannel]; this.gScentRate = r[LOCUS.scentRate]; this.gMouthGated = r[LOCUS.mouthGated];
   }
 
   recompute(): void {
-    let cap = 0, up = 0, m = 0, fl = 0;
+    let cap = 0, up = 0, m = 0, fl = 0, sig = 0, eat = 0;
     for (const c of this.cells) {
       const s = CELL_SPECS[c.type];
       cap += s.capacity; up += s.upkeep; m += c.hp;
       if (c.type === CellType.Flagellum && !c.defect) fl++;
+      if (c.type === CellType.Signal) sig++;
+      if ((c.type === CellType.Mouth || c.type === CellType.Spike) && !c.defect) eat++;
     }
-    this.flagella = fl;
+    this.flagella = fl; this.signals = sig; this.biters = eat;
     this.capacity = cap; this.upkeep = up; this.bodyMatter = m;
     this.growPlan = null;
   }
-  /** working flagella (cached by recompute) */
-  flagella = 0;
+  /** working flagella, signal cells, working mouths+spikes (cached by recompute) */
+  flagella = 0; signals = 0; biters = 0;
   /** thrust of this tick (movement scratch) */
   fx = 0; fy = 0; tq = 0;
   /** cached development plan (Sim.buildGrowPlan); null = rebuild */

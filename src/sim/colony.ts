@@ -44,8 +44,7 @@ function unlink(a: Organism, b: Organism | undefined, id: number): void {
  * Returns a map id → organism for the alive set (reused by movement and sharing).
  */
 export function updateLinks(sim: Sim, order: Organism[]): Map<number, Organism> {
-  const byId = new Map<number, Organism>();
-  for (const o of order) if (o.alive) byId.set(o.id, o);
+  const byId = sim.byId;
   if (!sim.cfg.colonies) return byId;
   const w = sim.world;
   for (const o of order) {

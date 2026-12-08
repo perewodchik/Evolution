@@ -50,10 +50,9 @@ export function emitScents(sim: Sim, order: Organism[]): void {
   for (let i = off; i < w.N; i += 4) if (w.meat[i] > 0) sf.add(0, sf.cellOf(w.W, i), w.meat[i] * 0.02 * 4);
   for (const o of order) {
     if (!o.alive) continue;
-    const g = o.genome.reg;
-    const ch = g[LOCUS.scentChannel] | 0;
-    let amount = g[LOCUS.scentRate] * 2;
-    const signalCells = o.countType(CellType.Signal);
+    const ch = o.gScentChannel | 0;
+    let amount = o.gScentRate * 2;
+    const signalCells = o.signals;
     if (signalCells) amount += signalCells * 4 * o.scentOut;
     if (amount <= 0) continue;
     const cost = Math.ceil(amount);

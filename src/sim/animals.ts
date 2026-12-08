@@ -158,8 +158,8 @@ export function feedAll(sim: Sim, order: Organism[]): void {
   // 1. collect claims per target cell (mouths and spikes)
   const claims = new Map<number, Claim[]>();
   for (const o of order) {
-    if (!o.alive) continue;
-    const gated = o.genome.reg[LOCUS.mouthGated] >= 0.5;
+    if (!o.alive || o.biters === 0) continue;
+    const gated = o.gMouthGated >= 0.5;
     const mouthOn = gated ? !!o.brain && o.brain.connected[2] === 1 && o.eatOut > 0 : true;
     const attack = o.attackOut > 0;
     for (const c of o.cells) {

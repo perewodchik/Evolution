@@ -3,7 +3,7 @@ import { CELL_SPECS, CellType, DIR_DX, DIR_DY } from './cells';
 import { WorldConfig } from './config';
 import { GeneKind, GrowGene, LOCUS, MORPH_MAX, distance, hashGenome, mutate, recombine, startGenome } from './genome';
 import { Ledger } from './ledger';
-import { Cell, DeathCause, Diet, Organism } from './organism';
+import { Cell, DeathCause, Diet, Organism, makeCell } from './organism';
 import { Hasher, Rng } from './rng';
 import { World } from './world';
 import { SpeciesRegistry, SPECIES, ROLE_NAMES, roleOf } from './species';
@@ -76,6 +76,8 @@ export class Sim {
    * whenever a photo cell is placed, removed or moved (crownAdd); rebuildCrown recomputes it from scratch.
    */
   crown: Uint8Array;
+  /** living organisms by id (maintained at insert and kill) */
+  byId = new Map<number, Organism>();
 
   constructor(readonly cfg: WorldConfig, init = true) {
     this.world = new World(cfg);
@@ -156,6 +158,7 @@ export class Sim {
     const slot = this.freeSlots.length ? this.freeSlots.pop()! : this.orgs.length;
     o.slot = slot;
     this.orgs[slot] = o;
+    this.byId.set(o.id, o);
     for (const c of o.cells) {
       c.wi = this.world.idx(o.wx(c.dx, c.dy), o.wy(c.dx, c.dy));
       this.world.occ[c.wi] = slot + 1;
@@ -168,6 +171,7 @@ export class Sim {
 
   /** Build a cell: takes matter from o.matter; when `free`, build energy is not charged. */
   private addCell(o: Organism, c: Cell, free = false): boolean {
+    c = makeCell(c);
     const s = CELL_SPECS[c.type];
     if (o.matter < s.matter) return false;
     if (!free) {
@@ -480,6 +484,7 @@ export class Sim {
     if (!o.alive) return;
     const w = this.world;
     o.alive = false;
+    this.byId.delete(o.id);
     releaseParasites(this, o);
     this.deaths++;
     this.stats2.deaths++;
