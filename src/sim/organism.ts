@@ -43,6 +43,15 @@ export class Organism {
   speciesId = 0;
   generation = 0;
   cells: Cell[] = [];
+  // hot cached values next to the hot state (V8 lays fields out in declaration order)
+  /** working flagella, signal cells, working mouths+spikes (cached by recompute) */
+  flagella = 0; signals = 0; biters = 0;
+  capacity = 0;
+  upkeep = 0;
+  bodyMatter = 0;
+  /** genes read every tick (see cacheGenes) */
+  gMatterCapacity = 0; gRepair = 0; gDonate = 0; gAccept = 0; gMateChoice = 0; gDivThreshold = 0; gGrowthReserve = 0;
+  gScentChannel = 0; gScentRate = 0; gMouthGated = 0;
   /** diet totals (energy eu) by source, kept as fields (hot path); `diet` gives/sets them as an array */
   d0 = 0; d1 = 0; d2 = 0; d3 = 0; d4 = 0;
   get diet(): number[] { return [this.d0, this.d1, this.d2, this.d3, this.d4]; }
@@ -65,10 +74,6 @@ export class Organism {
   /** damage received last tick */
   hurt = 0;
   children = 0;
-  /** cached sums */
-  capacity = 0;
-  upkeep = 0;
-  bodyMatter = 0;
   brain: Brain | null = null;
   /** control state from brain outputs (NaN = unconnected → default behaviour) */
   ctlMove = NaN; ctlTurn = NaN;
@@ -99,8 +104,6 @@ export class Organism {
    * Genes read every tick, copied into plain fields: reading them through genome.reg costs a cache miss per
    * organism per phase. The genome does not change during life; the setter refreshes the copies.
    */
-  gMatterCapacity = 0; gRepair = 0; gDonate = 0; gAccept = 0; gMateChoice = 0; gDivThreshold = 0; gGrowthReserve = 0;
-  gScentChannel = 0; gScentRate = 0; gMouthGated = 0;
   private cacheGenes(): void {
     const r = this._genome.reg;
     this.gMatterCapacity = r[LOCUS.matterCapacity]; this.gRepair = r[LOCUS.repairInvestment];
@@ -122,8 +125,6 @@ export class Organism {
     this.capacity = cap; this.upkeep = up; this.bodyMatter = m;
     this.growPlan = null;
   }
-  /** working flagella, signal cells, working mouths+spikes (cached by recompute) */
-  flagella = 0; signals = 0; biters = 0;
   /** thrust of this tick (movement scratch) */
   fx = 0; fy = 0; tq = 0;
   /** cached development plan (Sim.buildGrowPlan); null = rebuild */
