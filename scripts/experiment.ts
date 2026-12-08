@@ -16,7 +16,7 @@ export const EXPERIMENTS: Record<string, { question: string; variants: [Variant,
   parasites: { question: 'Возникает ли пол без паразитов (Красной королевы)?', variants: [
     { label: 'паразиты вкл', patch: () => {} }, { label: 'паразиты выкл', patch: (c) => { c.parasites = false; } }] },
   islands: { question: 'Ускоряет ли изоляция видообразование?', variants: [
-    { label: 'континент', patch: (c) => { c.wallFraction = 0; } }, { label: 'архипелаг', patch: (c) => { c.wallFraction = 0.22; } }] },
+    { label: 'континент', patch: (c) => { c.wallFraction = 0; } }, { label: 'архипелаг', patch: (c) => { c.wallFraction = 0; c.islands = 0.03; } }] },
   colonies: { question: 'Что выгоднее: колония (прикрепление и обмен энергией) или одиночная жизнь?', variants: [
     { label: 'колонии возможны', patch: () => {} }, { label: 'без колоний', patch: (c) => { c.colonies = false; } }] },
   seasons: { question: 'Влияет ли изменчивость среды на пластичность и частоту мутаций?', variants: [

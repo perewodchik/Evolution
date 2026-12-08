@@ -85,6 +85,8 @@ export class Organism {
   /** probability that a newly built cell is defective (hybrids) */
   defectRate = 0;
   packetFrom = 0;
+  /** species of the packet's donor (for the crossing matrix, docs/09 §9.2) */
+  packetSpecies = 0;
 
   constructor(
     public id: number,

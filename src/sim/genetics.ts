@@ -67,6 +67,7 @@ export function exchangeGenes(sim: Sim, order: Organism[]): void {
         if (b.packet && rng.chance(0.5)) continue;
         b.packet = sim.mutateGenome(a.genome);
         b.packetFrom = a.id;
+        b.packetSpecies = a.speciesId;
         sim.exchanges++;
       }
     }
@@ -102,7 +103,7 @@ export function parasitesStep(sim: Sim, order: Organism[]): void {
   if (!sim.cfg.parasites) return;
   const w = sim.world, rng = sim.rngLife;
   // spill-over: a new parasite lineage whose key is close to a random host's lock
-  if (order.length && rng.chance(PARASITE.spillover)) {
+  if (order.length && rng.chance(PARASITE.spillover * (sim.cfg.parasiteRate ?? 1))) {
     const h = order[rng.int(order.length)];
     const key = (h.genome.lock ^ (1 << rng.int(32)) ^ (1 << rng.int(32))) >>> 0;
     const i = w.idx(h.x, h.y);
@@ -153,7 +154,7 @@ function infect(sim: Sim): void {
       if (!o || !o.alive || o.infection !== 0) continue;
       const m = matchBits(w.parasiteKey[j], o.genome.lock);
       if (m < PARASITE.minMatch) continue;
-      const p = PARASITE.infectRate * ((m - PARASITE.minMatch + 1) / (33 - PARASITE.minMatch));
+      const p = Math.min(1, PARASITE.infectRate * (sim.cfg.parasiteRate ?? 1)) * ((m - PARASITE.minMatch + 1) / (33 - PARASITE.minMatch));
       if (rng.chance(p)) { o.infection = n; o.infKey = w.parasiteKey[j]; P[j] = 0; break; }
     }
   }

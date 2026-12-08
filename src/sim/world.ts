@@ -102,7 +102,17 @@ export class World {
         this.nutrient[i] -= mv; this.nutrient[(i + 1) % this.N] += mv;
       }
     }
-    if (cfg.wallFraction > 0) {
+    // island ridges (docs/02 §2.5): thin walls along a contour of their own noise, with gaps as passages.
+    // Generated after everything else so worlds without islands are unchanged.
+    const ridge = cfg.islands > 0 && !cfg.flat;
+    if (ridge) {
+      const rn = valueNoise(this.W, this.H, cfg.lightScale * 0.5, 2, rng);
+      const gap = valueNoise(this.W, this.H, Math.max(4, cfg.lightScale * 0.12), 1, rng);
+      for (let i = 0; i < this.N; i++) {
+        if (Math.abs(rn[i] - 0.5) < cfg.islands && gap[i] < 0.9) { this.terrain[i] = Terrain.Rock; this.occ[i] = WALL; }
+      }
+    }
+    if (cfg.wallFraction > 0 || ridge) {
       for (let i = 0; i < this.N; i++) {
         if (terrNoise[i] < cfg.wallFraction) {
           this.terrain[i] = Terrain.Rock;

@@ -4,7 +4,7 @@ import type { TickStats, SimEvent } from '../sim/sim';
 export type Speed = 1 | 10 | 100 | 0; // 0 = MAX (no per-tick render)
 
 export type Command =
-  | { type: 'init'; seed: number; width: number; height: number }
+  | { type: 'init'; seed: number; width: number; height: number; preset?: string }
   | { type: 'play' } | { type: 'pause' }
   | { type: 'step'; n: number }
   | { type: 'speed'; speed: Speed }
@@ -18,7 +18,9 @@ export type Command =
   | { type: 'param'; key: string; value: number | boolean }
   | { type: 'tool'; tool: Tool; x: number; y: number; r: number }
   | { type: 'catastrophe'; kind: 'eclipse' | 'plague' | 'epidemic' | 'flash'; x: number; y: number; r: number }
-  | { type: 'locate'; id: number };
+  | { type: 'locate'; id: number }
+  | { type: 'note'; text: string }
+  | { type: 'genome'; text: string };
 
 export type Tool = 'select' | 'light' | 'shade' | 'wall' | 'food' | 'erase' | 'pipette' | 'paste';
 
@@ -32,11 +34,19 @@ export interface OrganismInfo {
   mateId: number; infection: number; hasPacket: boolean; role: number; links: number[];
   brain: { neurons: number; synapses: number; nodes: number[]; edges: [number, number, number][]; values: number[]; outputs: number[] } | null;
   species: SpeciesSummary | null;
+  /** living ancestors, nearest first (dead ones are not kept) */
+  ancestors: number[];
+  /** species chain from this species to the root */
+  lineage: { id: number; name: string; hue: number }[];
+  /** genome as JSON (export / pipette) */
+  genomeJSON: string;
 }
 
 export interface SpeciesSummary {
   id: number; parentId: number; name: string; hue: number; count: number; peak: number; peakTick: number;
   founded: number; extinct: number; role: number; traits: string[]; deaths: number[]; totalBorn: number;
+  /** fertile crossings with other species, most frequent first */
+  crosses: { id: number; name: string; n: number }[];
 }
 
 export type Message =

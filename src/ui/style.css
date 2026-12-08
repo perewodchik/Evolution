@@ -65,3 +65,12 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: v
 #body { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; display: block; margin: 6px 0; image-rendering: pixelated; }
 .genes { font-family: ui-monospace, monospace; font-size: 11px; line-height: 1.5; }
 .genes .off { opacity: .4; }
+
+/* notes, lineage, balance table */
+#note-form input { width: 100%; box-sizing: border-box; background: var(--panel2, #161b22); color: inherit; border: 1px solid #30363d; border-radius: 4px; padding: 3px 6px; margin-bottom: 6px; }
+.lineage { font-size: 12px; line-height: 1.6; }
+.lineage .sw, .dim .sw { vertical-align: middle; }
+.baltable { display: grid; grid-template-columns: 1fr; gap: 2px; font-size: 11px; }
+.baltable label { display: flex; justify-content: space-between; gap: 6px; }
+.baltable input { width: 80px; background: transparent; color: inherit; border: 1px solid #30363d; border-radius: 3px; }
+#preset { max-width: 140px; }

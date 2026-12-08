@@ -27,6 +27,7 @@
     </div>
     <div class="group">
       <label>seed <input id="seed" type="number" value="1" /></label>
+      <select id="preset" title="Пресет мира"></select>
       <select id="size"><option value="128">128²</option><option value="256" selected>256²</option><option value="512">512²</option></select>
       <button id="new">Новый мир</button>
       <button id="reports-btn" title="Отчёты (R)">📈 Отчёты</button>
@@ -40,10 +41,10 @@
   <main>
     <aside id="left">
       <h3>Окраска</h3>
-      <div class="seg" id="schemes"><button data-scheme="anatomy" class="on">анатомия</button><button data-scheme="lineage">линии</button></div>
+      <div class="seg" id="schemes"><button data-scheme="anatomy" class="on">анатомия</button><button data-scheme="lineage">метки</button><button data-scheme="species">виды</button><button data-scheme="role">роли</button><button data-scheme="age">возраст</button></div>
       <h3>Слой</h3>
       <div class="seg col" id="overlays">
-        <button data-overlay="none" class="on">нет</button><button data-overlay="light">свет</button><button data-overlay="nutrient">почва</button><button data-overlay="dead">детрит / мясо</button>
+        <button data-overlay="none" class="on">нет</button><button data-overlay="light">свет</button><button data-overlay="nutrient">почва</button><button data-overlay="dead">детрит / мясо</button><button data-overlay="scent">запахи</button><button data-overlay="parasites">паразиты</button>
       </div>
       <h3>Инструменты</h3>
       <div class="seg col" id="tools">
@@ -61,6 +62,7 @@
       <h3>Клетки</h3>
       <div id="legend"></div>
       <h3>Журнал</h3>
+      <form id="note-form"><input id="note" placeholder="заметка в журнал…" /></form>
       <ol id="events"></ol>
     </aside>
     <section id="view"><canvas id="world"></canvas><div id="hint">колесо — зум, перетаскивание — сдвиг, клик — выбрать</div></section>

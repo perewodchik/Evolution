@@ -1,3 +1,4 @@
+import { PRESETS } from './sim/config';
 import { CELL_SPECS } from './sim/cells';
 import type { Message, OrganismInfo } from './worker/protocol';
 import SimWorker from './worker/sim.worker.ts?worker';
@@ -92,10 +93,17 @@ segment('speeds', 'data-speed', (v) => send({ type: 'speed', speed: Number(v) })
 segment('schemes', 'data-scheme', (v) => send({ type: 'scheme', scheme: v }));
 segment('overlays', 'data-overlay', (v) => send({ type: 'overlay', overlay: v }));
 $('new').onclick = () => newWorld();
+$<HTMLSelectElement>('preset').innerHTML = Object.entries(PRESETS).map(([k, p]) => `<option value="${k}" title="${p.description}">${p.name}</option>`).join('');
+$('note-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const inp = $<HTMLInputElement>('note');
+  if (inp.value.trim()) send({ type: 'note', text: inp.value });
+  inp.value = '';
+});
 function newWorld() {
   const size = Number($<HTMLSelectElement>('size').value);
   worldW = worldH = size; zoom = 0; panX = panY = 0;
-  send({ type: 'init', seed: Number($<HTMLInputElement>('seed').value) || 1, width: size, height: size });
+  send({ type: 'init', seed: Number($<HTMLInputElement>('seed').value) || 1, width: size, height: size, preset: $<HTMLSelectElement>('preset').value });
 }
 
 window.addEventListener('keydown', (e) => {
@@ -174,15 +182,24 @@ function renderInspector(info: OrganismInfo | null) {
     ${info.species ? `<h3>Вид</h3><div><span class="sw" style="background:hsl(${info.species.hue},60%,52%)"></span><b>${info.species.name}</b></div>
     <div class="kv"><span>особей</span><span>${info.species.count}</span><span>пик</span><span>${info.species.peak} (тик ${fmt(info.species.peakTick)})</span><span>основан</span><span>${fmt(info.species.founded)}</span><span>родилось</span><span>${fmt(info.species.totalBorn)}</span></div>
     <div class="dim">${info.species.traits.join(', ') || 'без новых черт'}</div>
+    <div class="dim">скрещивается с: ${info.species.crosses.length ? info.species.crosses.map((c) => `${c.name} (${c.n})`).join(', ') : 'ни с кем (репродуктивно изолирован)'}</div>
     <div class="dim">причины гибели: ${['голод', 'старость', 'съеден', 'паразиты', 'катастрофа', 'ядро', 'случайность'].map((n, i) => info.species!.deaths[i] ? `${n} ${info.species!.deaths[i]}` : '').filter(Boolean).join(', ') || '—'}</div>` : ''}
+    <h3>Родословная</h3>
+    <div class="dim">живые предки: ${info.ancestors.length ? info.ancestors.map((a) => `<a href="#" data-goto="${a}">#${a}</a>`).join(' ← ') : 'нет (умерли)'}</div>
+    <div class="lineage">${info.lineage.map((s) => `<span><span class="sw" style="background:hsl(${s.hue},60%,52%)"></span>${s.name}</span>`).join(' ← ')}</div>
     ${info.brain ? `<h3>Мозг: ${info.brain.neurons} нейр., ${info.brain.synapses} синапсов</h3><svg id="brain-svg"></svg>` : '<h3>Мозга нет</h3>'}
     <h3>Регуляторные гены</h3>
     <div class="kv">${Object.entries(reg).map(([k, v]) => `<span>${k}</span><span>${Number.isInteger(v) ? v : v.toFixed(3)}</span>`).join('')}</div>
-    <h3>Гены (${genes.length})</h3>
+    <h3>Гены (${genes.length}) <button id="g-export" title="Скачать геном (JSON)">⬇</button> <button id="g-import" title="Загрузить геном в буфер вставки">⬆</button></h3>
     <div class="genes">${genes.map((g) => g.kind === 0
       ? `<div class="${g.enabled ? '' : 'off'}">#${g.hid} ${g.src < 0 ? 'любая' : CELL_SPECS[g.src].name} d${g.dMin}–${g.dMax} ${dirs[g.dir]} ${CELL_SPECS[g.type].name}${g.mirror ? ' ⇋' : ''}</div>`
       : `<div class="${g.enabled ? '' : 'off'}">#${g.hid} нейр.</div>`).join('')}</div>`;
   if (info.brain) drawBrain(info.brain);
+  $('g-export').onclick = () => download(`genome-${info.id}.json`, info.genomeJSON, 'application/json');
+  $('g-import').onclick = () => $('genome-file').click();
+  el.querySelectorAll<HTMLAnchorElement>('a[data-goto]').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault(); send({ type: 'locate', id: Number(a.dataset.goto) });
+  }));
   const bc = (document.getElementById('body') as HTMLCanvasElement).getContext('2d')!;
   const cell = 16;
   bc.fillStyle = '#0e1116'; bc.fillRect(0, 0, 160, 160);
@@ -247,8 +264,8 @@ function drawReports() {
   ], { stacked: true });
   lineChart(c('energy'), x, [{ name: 'свет поглощён', color: '#ffd23f', values: S.lightIn }, { name: 'рассеяно', color: '#ff6b6b', values: S.dissipated }]);
   const rows = lastSeries.species.slice().sort((a, b) => (b.count - a.count) || (b.peak - a.peak)).slice(0, 40);
-  $('species-table').innerHTML = `<table><tr><th>вид</th><th>сейчас</th><th>пик</th><th>основан</th><th>вымер</th><th>роль</th><th>предок</th><th>новые черты</th></tr>${rows.map((s) =>
-    `<tr><td><span class="sw" style="background:hsl(${s.hue},60%,52%)"></span>${s.name}</td><td>${s.count}</td><td>${s.peak}</td><td>${s.founded}</td><td>${s.extinct || '—'}</td><td>${ROLE_NAMES[s.role] ?? '—'}</td><td>${speciesById.get(s.parentId)?.name ?? '—'}</td><td class="dim">${s.traits.join(', ')}</td></tr>`).join('')}</table>`;
+  $('species-table').innerHTML = `<table><tr><th>вид</th><th>сейчас</th><th>пик</th><th>основан</th><th>вымер</th><th>роль</th><th>предок</th><th>новые черты</th><th>скрещивания</th></tr>${rows.map((s) =>
+    `<tr><td><span class="sw" style="background:hsl(${s.hue},60%,52%)"></span>${s.name}</td><td>${s.count}</td><td>${s.peak}</td><td>${s.founded}</td><td>${s.extinct || '—'}</td><td>${ROLE_NAMES[s.role] ?? '—'}</td><td>${speciesById.get(s.parentId)?.name ?? '—'}</td><td class="dim">${s.traits.join(', ')}</td><td class="dim">${s.crosses.map((c) => `${c.name} ${c.n}`).join(', ')}</td></tr>`).join('')}</table>`;
 }
 
 const toggleReports = () => { const r = $('reports'); r.hidden = !r.hidden; if (!r.hidden) drawReports(); };
@@ -313,13 +330,17 @@ const PARAM_LABELS: Record<string, [string, number, number, number]> = {
   'balance.photoMax': ['фотосинтез, eu/тик', 20, 200, 5], 'balance.kMove': ['цена движения', 0, 1, 0.05],
   'balance.biteSize': ['укус, mu', 1, 20, 1], 'balance.eatEfficiency': ['КПД питания', 0.1, 1, 0.05],
   'balance.agingRate': ['скорость старения', 0, 4, 0.1], 'balance.decayMatter': ['гниение', 20, 1000, 10],
+  catastropheInterval: ['катастрофа каждые N тиков (0 — выкл.)', 0, 100000, 5000],
 };
-const BOOL_LABELS: Record<string, string> = { parasites: 'паразиты', exchange: 'обмен генами', neural: 'мозг может возникать', reseed: 'подсев при вымирании' };
+const BOOL_LABELS: Record<string, string> = { parasites: 'паразиты', exchange: 'обмен генами', colonies: 'колонии', neural: 'мозг может возникать', reseed: 'подсев при вымирании' };
 function renderParams(p: Record<string, number | boolean>) {
   const el = $('params');
   el.innerHTML = Object.entries(PARAM_LABELS).map(([k, [label, mn, mx, st]]) =>
     `<label>${label} <span><input type="range" data-param="${k}" min="${mn}" max="${mx}" step="${st}" value="${p[k]}"/> <b class="pv">${p[k]}</b></span></label>`).join('')
-    + Object.entries(BOOL_LABELS).map(([k, label]) => `<label>${label} <input type="checkbox" data-param="${k}" ${p[k] ? 'checked' : ''}/></label>`).join('');
+    + Object.entries(BOOL_LABELS).map(([k, label]) => `<label>${label} <input type="checkbox" data-param="${k}" ${p[k] ? 'checked' : ''}/></label>`).join('')
+    // every balance number (NF-7), editable
+    + `<details><summary class="dim">все константы баланса</summary><div class="baltable">${Object.keys(p).filter((k) => k.startsWith('balance.')).map((k) =>
+      `<label>${k.slice(8)} <input type="number" step="any" data-param="${k}" value="${p[k]}"/></label>`).join('')}</div></details>`;
   el.querySelectorAll('input').forEach((inp) => inp.addEventListener('change', () => {
     const i = inp as HTMLInputElement;
     send({ type: 'param', key: i.dataset.param, value: i.type === 'checkbox' ? i.checked : Number(i.value) });
@@ -510,3 +531,13 @@ $('exp-csv').onclick = () => {
   for (let i = 0; i < n; i++) rows.push(keys.map((k) => lastSeries!.series[k][i]).join(','));
   download('evolution-series.csv', rows.join('\n'), 'text/csv');
 };
+
+// genome file → paste buffer (use the "вставить геном" tool afterwards)
+const gfile = document.createElement('input');
+gfile.type = 'file'; gfile.accept = '.json'; gfile.id = 'genome-file'; gfile.hidden = true;
+document.body.appendChild(gfile);
+gfile.addEventListener('change', async () => {
+  const f = gfile.files?.[0];
+  if (f) send({ type: 'genome', text: await f.text() });
+  gfile.value = '';
+});

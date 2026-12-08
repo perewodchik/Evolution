@@ -34,6 +34,12 @@ export interface WorldConfig {
   enabledCellTypes: CellType[];
   /** attachment into colonies is physically possible (docs/03 §3.7) */
   colonies: boolean;
+  /** a random catastrophe every N ticks (0 = only by hand), docs/02 §2.8 */
+  catastropheInterval: number;
+  /** island ridges: half-width of the wall band around a noise contour (0 = none; ~0.03 gives islands) */
+  islands: number;
+  /** multiplier of parasite spill-over and infection rates (1 = default) */
+  parasiteRate: number;
   /** brains may evolve (stage 3+) */
   neural: boolean;
   /** parasites with key/lock matching */
@@ -64,6 +70,9 @@ export function defaultConfig(overrides: Partial<WorldConfig> = {}): WorldConfig
     initialEnergy: 600,
     reseed: true,
     colonies: true,
+    catastropheInterval: 0,
+    islands: 0,
+    parasiteRate: 1,
     enabledCellTypes: [CellType.Photo, CellType.Root, CellType.Store, CellType.Mouth, CellType.Flagellum, CellType.Spike, CellType.Armor, CellType.Eye, CellType.Nose, CellType.Signal, CellType.Adhesion],
     neural: true,
     parasites: true,
@@ -72,3 +81,15 @@ export function defaultConfig(overrides: Partial<WorldConfig> = {}): WorldConfig
     ...overrides,
   };
 }
+
+/** World presets (docs/12, CT-9): named starting conditions; size and seed are chosen separately. */
+export const PRESETS: Record<string, { name: string; description: string; patch: Partial<WorldConfig> }> = {
+  standard: { name: 'Стандартный', description: 'Мозаика света и почвы, немного стен, тёмные зоны и мелководье, умеренные сезоны', patch: {} },
+  soup: { name: 'Первичный бульон', description: 'Много света и почвы, слабые паразиты — быстрые первые результаты', patch: { lightMin: 0.4, nutrientPerCell: 24, parasiteRate: 0.3 } },
+  archipelago: { name: 'Архипелаг', description: 'Замкнутые бассейны с редкими узкими проходами: изоляция и видообразование', patch: { islands: 0.03 } },
+  seasons: { name: 'Сезоны', description: 'Сильные сезоны и быстрый дрейф света: изменчивая среда', patch: { seasonAmp: 0.6, lightDrift: 20 } },
+  harsh: { name: 'Жёсткий мир', description: 'Мало света, бедная почва, больше тёмных зон', patch: { lightMax: 0.6, nutrientPerCell: 10, darkFraction: 0.25 } },
+  redqueen: { name: 'Красная королева', description: 'Сильные паразиты (×3): проверка, возникает ли пол как защита', patch: { parasiteRate: 3 } },
+  flat: { name: 'Ровный мир', description: 'Однородный свет и почва без биомов и стен — контрольный вариант', patch: { flat: true, wallFraction: 0, seasonAmp: 0, lightDrift: 0 } },
+  turbulent: { name: 'Катастрофы', description: 'Стандартный мир со случайной катастрофой каждые 25 тыс. тиков', patch: { catastropheInterval: 25000 } },
+};

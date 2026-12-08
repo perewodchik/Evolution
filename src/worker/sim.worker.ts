@@ -1,11 +1,13 @@
 /// <reference lib="webworker" />
-import { defaultConfig } from '../sim/config';
+import { CatastropheKind, catastrophe } from '../sim/catastrophe';
+import { PRESETS, defaultConfig } from '../sim/config';
+import { DEFAULT_BALANCE } from '../sim/balance';
 import { LOCI } from '../sim/genome';
 import { ColorScheme, Overlay, renderWorld } from '../sim/render';
 import { Sim } from '../sim/sim';
 import type { Command, Message, OrganismInfo, SpeciesSummary, Speed } from './protocol';
 import { Snapshot, restoreSnapshot, snapshotFromJSON, snapshotToJSON, takeSnapshot } from '../sim/snapshot';
-import { cloneGenome, Genome } from '../sim/genome';
+import { cloneGenome, deserializeGenome, Genome, serializeGenome } from '../sim/genome';
 import { DeathCause } from '../sim/organism';
 import { Terrain } from '../sim/world';
 
@@ -28,8 +30,9 @@ function autoSnapshot() {
 }
 let clipboard: Genome | null = null;
 
-const PARAM_KEYS = ['seasonAmp', 'lightDrift', 'parasites', 'exchange', 'neural', 'reseed'] as const;
-const BAL_KEYS = ['photoMax', 'kMove', 'biteSize', 'eatEfficiency', 'agingRate', 'decayMatter'] as const;
+const PARAM_KEYS = ['seasonAmp', 'lightDrift', 'catastropheInterval', 'parasites', 'exchange', 'colonies', 'neural', 'reseed'] as const;
+/** all balance numbers are sent: the UI shows every one (NF-7) */
+const BAL_KEYS = Object.keys(DEFAULT_BALANCE);
 function sendParams() {
   if (!sim) return;
   const p: Record<string, number | boolean> = {};
@@ -93,33 +96,9 @@ function applyTool(tool: string, x: number, y: number, r: number) {
   sendFrame(); sendStats();
 }
 
-function catastrophe(kind: string, x: number, y: number, r: number) {
+function runCatastrophe(kind: CatastropheKind, x: number, y: number, r: number) {
   if (!sim) return;
-  const w = sim.world;
-  const inArea = (o: { x: number; y: number }) => {
-    let dx = Math.abs(o.x - x), dy = Math.abs(o.y - y);
-    dx = Math.min(dx, w.W - dx); dy = Math.min(dy, w.H - dy);
-    return dx * dx + dy * dy <= r * r;
-  };
-  if (kind === 'plague') {
-    let n = 0;
-    for (const o of sim.alive) if (inArea(o) && sim.rngLife.chance(0.5)) { sim.kill(o, DeathCause.Catastrophe); n++; }
-    sim.alive = sim.alive.filter((o) => o.alive);
-    sim.log('catastrophe', `Мор: погибло ${n} особей`);
-  } else if (kind === 'epidemic') {
-    const hosts = sim.alive.filter(inArea);
-    for (let k = 0; k < 5 && hosts.length; k++) {
-      const h = hosts[sim.rngLife.int(hosts.length)];
-      const i = w.idx(h.x + 1, h.y);
-      w.parasiteKey[i] = (h.genome.lock ^ (1 << sim.rngLife.int(32))) >>> 0; w.parasites[i] = 200;  w.freeParasites++;
-    }
-    sim.log('catastrophe', 'Эпидемия: занесены паразиты');
-  } else {
-    const f = kind === 'eclipse' ? 0.1 : 3, duration = 3000;
-    w.lightEvents.push({ x: ((x % w.W) + w.W) % w.W, y: ((y % w.H) + w.H) % w.H, r, f, until: sim.tick + duration });
-    w.updateLight(sim.tick);
-    sim.log('catastrophe', kind === 'eclipse' ? `Затмение (свет ×0,1 на ${duration} тиков)` : `Вспышка (свет ×3 на ${duration} тиков)`);
-  }
+  catastrophe(sim, kind, x, y, r);
   sendFrame(); sendStats();
 }
 import { roleOf, Species } from '../sim/species';
@@ -127,7 +106,8 @@ import { INPUT_COUNT, OUTPUT_COUNT } from '../sim/brain';
 
 function summary(s: Species): SpeciesSummary {
   return { id: s.id, parentId: s.parentId, name: s.name, hue: s.hue, count: s.count, peak: s.peak, peakTick: s.peakTick,
-    founded: s.founded, extinct: s.extinct, role: s.role, traits: s.traits, deaths: s.deaths.slice(), totalBorn: s.totalBorn };
+    founded: s.founded, extinct: s.extinct, role: s.role, traits: s.traits, deaths: s.deaths.slice(), totalBorn: s.totalBorn,
+    crosses: Object.entries(s.crosses ?? {}).map(([id, n]) => ({ id: Number(id), name: sim!.species.map.get(Number(id))?.name ?? '?', n })).sort((x, y) => y.n - x.n).slice(0, 6) };
 }
 let lastSeries = 0;
 function sendSeries() {
@@ -177,6 +157,17 @@ function sendStats() {
   if (selected) sendInspect(selected);
 }
 
+function ancestorsOf(id: number): number[] {
+  const out: number[] = [];
+  for (let p = sim!.byId.get(id); p && out.length < 12; p = sim!.byId.get(p.parentId)) out.push(p.id);
+  return out;
+}
+function lineageOf(speciesId: number): { id: number; name: string; hue: number }[] {
+  const out: { id: number; name: string; hue: number }[] = [];
+  for (let s = sim!.species.map.get(speciesId); s && out.length < 50; s = sim!.species.map.get(s.parentId)) out.push({ id: s.id, name: s.name, hue: s.hue });
+  return out;
+}
+
 function sendInspect(id: number) {
   if (!sim) return;
   const o = sim.alive.find((x) => x.id === id) ?? null;
@@ -198,6 +189,9 @@ function sendInspect(id: number) {
         outputs: Array.from({ length: OUTPUT_COUNT }, (_, k) => o.brain!.cur[INPUT_COUNT + k]),
       } : null,
       species: sim.species.map.get(o.speciesId) ? summary(sim.species.map.get(o.speciesId)!) : null,
+      ancestors: ancestorsOf(o.parentId),
+      lineage: lineageOf(o.speciesId),
+      genomeJSON: serializeGenome(o.genome),
     };
   } else selected = 0;
   post({ type: 'inspect', info });
@@ -227,9 +221,16 @@ function runSlice() {
 self.onmessage = (e: MessageEvent<Command>) => {
   const c = e.data;
   switch (c.type) {
+    case 'note': if (sim && c.text.trim()) { sim.log('note', c.text.trim()); sendStats(); } break;
+    case 'genome':
+      try { clipboard = deserializeGenome(c.text); sim?.log('intervention', 'Геном загружен в буфер вставки'); sendStats(); }
+      catch { sim?.log('intervention', 'Не удалось прочитать геном из файла'); sendStats(); }
+      break;
     case 'init': {
       const first = !running;
-      sim = new Sim(defaultConfig({ seed: c.seed, width: c.width, height: c.height, initialOrganisms: Math.round(c.width * c.height / 300) }));
+      const preset = PRESETS[c.preset ?? 'standard'] ?? PRESETS.standard;
+      sim = new Sim(defaultConfig({ ...preset.patch, seed: c.seed, width: c.width, height: c.height, initialOrganisms: Math.round(c.width * c.height / 300) }));
+      sim.log('start', `Мир «${preset.name}», seed ${c.seed}, ${c.width}×${c.height}`);
       selected = 0; eventsSent = 0; snapshots = [];
       snapshots.push(takeSnapshot(sim));
       post({ type: 'snapshots', ticks: [0] });
@@ -276,7 +277,7 @@ self.onmessage = (e: MessageEvent<Command>) => {
       break;
     }
     case 'tool': applyTool(c.tool, c.x, c.y, c.r); break;
-    case 'catastrophe': catastrophe(c.kind, c.x, c.y, c.r); break;
+    case 'catastrophe': runCatastrophe(c.kind, c.x, c.y, c.r); break;
     case 'locate': {
       const o = sim?.alive.find((x) => x.id === c.id);
       if (o) post({ type: 'located', id: o.id, x: o.x, y: o.y });

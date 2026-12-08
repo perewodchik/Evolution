@@ -40,7 +40,7 @@ interface OrgState {
 
 const WORLD_ARRAYS = ['occ', 'terrain', 'lightBase', 'light', 'nutrient', 'detritus', 'detritusEnergy', 'meat', 'meatEnergy', 'parasites', 'parasiteKey'] as const;
 const ORG_FIELDS = ['id', 'parentId', 'mateId', 'x', 'y', 'rot', 'birthTick', 'alive', 'energy', 'matter', 'damage', 'infection', 'age', 'speciesId',
-  'generation', 'diet', 'children', 'vx', 'vy', 'vr', 'px', 'py', 'pr', 'touch', 'hurt', 'packetFrom', 'infKey', 'defectRate',
+  'generation', 'diet', 'children', 'vx', 'vy', 'vr', 'px', 'py', 'pr', 'touch', 'hurt', 'packetFrom', 'packetSpecies', 'infKey', 'defectRate',
   'ctlMove', 'ctlTurn', 'eatOut', 'attackOut', 'reproOut', 'mateOut', 'signalOut', 'scentOut', 'attachOut', 'detachOut', 'links', 'cells'] as const;
 const COUNTERS = ['nextId', 'nextHid', 'totalMatter', 'reseeds', 'exchanges', 'recombinantBirths', 'births', 'deaths', 'dominantRole', 'lastExchanges'] as const;
 
@@ -70,7 +70,7 @@ export function takeSnapshot(sim: Sim): Snapshot {
     scent: sim.scent.c.map((a) => a.slice()),
     organisms, aliveOrder: sim.alive.map((o) => o.slot), slots: sim.orgs.length, freeSlots: sim.freeSlots.slice(),
     counters,
-    rng: { world: sim.rngWorld.getState(), order: sim.rngOrder.getState(), mut: sim.rngMut.getState(), life: sim.rngLife.getState() },
+    rng: { world: sim.rngWorld.getState(), order: sim.rngOrder.getState(), mut: sim.rngMut.getState(), life: sim.rngLife.getState(), catastrophe: sim.rngCatastrophe.getState() },
     ledger: deep(sim.ledger.toJSON()),
     seenTypes: [...sim.seenTypes], seenRoles: [...sim.seenRoles],
     events: deep(sim.events),
@@ -111,6 +111,7 @@ export function restoreSnapshot(snap: Snapshot): Sim {
   for (const k of COUNTERS) (sim as unknown as Record<string, number>)[k] = snap.counters[k];
   sim.rngWorld.setState(snap.rng.world); sim.rngOrder.setState(snap.rng.order);
   sim.rngMut.setState(snap.rng.mut); sim.rngLife.setState(snap.rng.life);
+  if (snap.rng.catastrophe) sim.rngCatastrophe.setState(snap.rng.catastrophe);
   sim.ledger.load(snap.ledger);
   sim.seenTypes = new Set(snap.seenTypes); sim.seenRoles = new Set(snap.seenRoles);
   sim.events = deep(snap.events);

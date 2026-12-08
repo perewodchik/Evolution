@@ -9,6 +9,7 @@ import { World } from './world';
 import { SpeciesRegistry, SPECIES, ROLE_NAMES, roleOf } from './species';
 import { Stats } from './stats';
 import { feedAll, moveAll } from './animals';
+import { scheduledCatastrophe } from './catastrophe';
 import { colonies, link, shareEnergy, touching, updateLinks } from './colony';
 import { INPUT_COUNT, OUTPUT_COUNT, brainCost, compileBrain } from './brain';
 import { ScentField, emitScents, fillInputs, readOutputs } from './senses';
@@ -70,6 +71,8 @@ export class Sim {
   readonly rngOrder: Rng;
   readonly rngMut: Rng;
   readonly rngLife: Rng;
+  /** catastrophes (manual and scheduled) — own stream so they do not shift the others */
+  readonly rngCatastrophe: Rng;
 
   /**
    * Crown overlap: how many photo-cell crowns (3×3) cover each world cell. Maintained incrementally
@@ -85,6 +88,7 @@ export class Sim {
     this.rngOrder = new Rng(cfg.seed, 2);
     this.rngMut = new Rng(cfg.seed, 3);
     this.rngLife = new Rng(cfg.seed, 4);
+    this.rngCatastrophe = new Rng(cfg.seed, 5);
     this.crown = new Uint8Array(this.world.N);
     this.scent = new ScentField(this.world.W, this.world.H);
     this.species = new SpeciesRegistry(cfg.seed);
@@ -207,6 +211,8 @@ export class Sim {
     if (this.tick % b.decayInterval === 0) w.decay(this.ledger);
     if (this.tick % (b.decayInterval * 4) === 0) parasitesDecay(this);
     if (this.tick % b.nutrientDiffInterval === 0) w.diffuseNutrient();
+
+    if (this.cfg.catastropheInterval > 0 && this.tick > 0 && this.tick % this.cfg.catastropheInterval === 0) scheduledCatastrophe(this);
 
     // order
     const order = this.alive.slice();
@@ -622,6 +628,10 @@ export class Sim {
       defectRate = incompatibility(distance(o.genome, o.packet));
       base = recombine(o.genome, o.packet, this.rngMut);
       mateId = o.packetFrom;
+      if (o.packetSpecies && o.packetSpecies !== o.speciesId && this.species.cross(o.speciesId, o.packetSpecies)) {
+        const s1 = this.species.map.get(o.speciesId), s2 = this.species.map.get(o.packetSpecies);
+        if (s1?.established && s2?.established) this.log('hybrid', `Первое межвидовое скрещивание: ${s1.name} × ${s2.name}`, o.id);
+      }
       o.packet = null;
       this.recombinantBirths++;
     }

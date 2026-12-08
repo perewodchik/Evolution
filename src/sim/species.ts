@@ -46,6 +46,8 @@ export interface Species {
   role: Role;
   /** traits at foundation (computed from founder) */
   traits: string[];
+  /** fertile crossings with other species: species id → recombinant births (docs/09 §9.2) */
+  crosses: Record<number, number>;
 }
 
 const SYL_A = ['кса', 'ми', 'ру', 'ло', 'та', 'ве', 'зо', 'ни', 'ка', 'фе', 'да', 'го', 'лю', 'ши', 'бо', 'ре', 'ту', 'хи', 'па', 'жу'];
@@ -72,7 +74,7 @@ export class SpeciesRegistry {
       ref: cloneGenome(o.genome), name: this.name(parent),
       hue: parent ? (parent.hue + 25 + this.rng.int(60)) % 360 : this.rng.int(360),
       count: 0, peak: 0, peakTick: tick, totalBorn: 0, established: false,
-      deaths: [0, 0, 0, 0, 0, 0, 0], roles: [0, 0, 0, 0, 0, 0, 0], role: Role.Unknown, traits: traitsOf(o.genome),
+      deaths: [0, 0, 0, 0, 0, 0, 0], roles: [0, 0, 0, 0, 0, 0, 0], role: Role.Unknown, traits: traitsOf(o.genome), crosses: {},
     };
     this.map.set(s.id, s);
     return s;
@@ -146,6 +148,17 @@ export class SpeciesRegistry {
       for (let r = 1; r < 7; r++) if (s.roles[r] > s.roles[best]) best = r;
       s.role = best as Role;
     }
+  }
+
+  /** Count a recombinant birth between two species; returns true the first time this pair crosses. */
+  cross(a: number, b: number): boolean {
+    const sa = this.map.get(a), sb = this.map.get(b);
+    if (!sa || !sb || a === b) return false;
+    sa.crosses ??= {}; sb.crosses ??= {};
+    const first = !sa.crosses[b];
+    sa.crosses[b] = (sa.crosses[b] ?? 0) + 1;
+    sb.crosses[a] = (sb.crosses[a] ?? 0) + 1;
+    return first;
   }
 
   living(): Species[] { return Array.from(this.map.values()).filter((s) => s.count > 0); }
